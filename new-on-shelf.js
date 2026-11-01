@@ -2,18 +2,24 @@
    new-on-shelf.js
    ------------------------------------------------------------
    "חדש על המדף" · רכש.
-   שני מסכים:
+   שלושה חלקים:
      1. viewNewOnShelf()        — פיד לסניפים: כל המוצרים החדשים
-        שהועלו ב-14 הימים האחרונים (מחיקה בפועל דרך Firestore TTL
+        שאושרו ב-14 הימים האחרונים (מחיקה בפועל דרך Firestore TTL
         על השדה expiresAt — יש להפעיל TTL policy בקונסולה על
         הקולקציה newOnShelf / השדה expiresAt, פעם אחת).
-     2. viewNewOnShelfUpload()  — מסך לצוות רכש: גוררים כמה קבצי
-        .docx בבת אחת (קובץ אחד לכל ספק, כמו שמתקבל בפועל), המערכת
-        מעלה אותם ל-Storage, שולחת ל-Cloud Function parse_new_on_shelf
-        (mode:'preview') שמפענחת טבלה+כותרת+תמונות ומשייכת כל תמונה
-        למוצר המתאים לה (AI Vision), ומציגה preview לבדיקה. רק
-        בלחיצה על "פרסם לסניפים" (mode:'publish') זה נכתב בפועל
-        ל-Firestore ונחשף לסניפים.
+     2. מסך "ממתין לאישורך" (בראש אותו מסך, רק למאשרים —
+        NOS_APPROVER_EMAILS): כל מה שהגיע מהמייל האוטומטי או מהעלאה
+        ידנית נשמר קודם ב-newOnShelfPending ולא מוצג לסניפים. המאשר
+        מתקן שיוך תמונות בגרירה (עכבר במחשב / לחיצה ארוכה וגרירה בטלפון,
+        או לחיצה על תמונה ואז על הריבוע הנכון), ולוחץ "אשר ושלח PUSH".
+        רק אז המוצרים עוברים ל-newOnShelf ויוצא פוש אחד לכל המכשירים.
+     3. viewNewOnShelfUpload()  — מסך לצוות רכש: גוררים כמה קבצי
+        .docx בבת אחת, המערכת מפענחת ומשייכת תמונות (AI Vision),
+        מציגה preview, ו"שלח לאישור" שומר הכל כממתין לאישור.
+
+   כל הקריאות לממתינים עוברות דרך ה-Cloud Function parse_new_on_shelf
+   (mode: pending_list / pending_save / pending_approve), שבודקת בעצמה
+   שהמשתמש הוא מאשר — הסניפים לא יכולים לקרוא את הממתינים בכלל.
 
    דורש: firebase-init.js (db, firebase.auth()) ו-
    firebase-storage-compat.js כבר טעונים לפני קובץ זה.
@@ -23,6 +29,32 @@
 
 const NOS_CLOUD_FUNCTION_URL = "https://us-central1-nizat-hub.cloudfunctions.net/parse_new_on_shelf";
 const NOS_ICON_BOX = '<path d="M21 8 12 3 3 8l9 5 9-5Z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>';
+/* מי רשאי לבדוק, לתקן ולאשר לפני שזה מגיע לסניפים (ולשלוח את הפוש).
+   חייב להיות זהה ל-APPROVER_EMAILS ב-parse_new_on_shelf.py — השרת הוא
+   שאוכף בפועל, הרשימה כאן רק מחליטה מה להציג. */
+const NOS_APPROVER_EMAILS = ['eliran@nizat.co.il', 'yulia@nizat.co.il', 'ai@nizat.co.il'];
+
+function nosIsApprover(){
+  try {
+    const u = firebase.auth().currentUser;
+    const email = u && u.email ? String(u.email).trim().toLowerCase() : '';
+    return NOS_APPROVER_EMAILS.indexOf(email) !== -1;
+  } catch(e){ return false; }
+}
+
+function nosCallFunction(payload){
+  return firebase.auth().currentUser.getIdToken()
+    .then(idToken => fetch(NOS_CLOUD_FUNCTION_URL, {
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},
+      body: JSON.stringify(payload)
+    }))
+    .then(r => r.json());
+}
+
+function nosEsc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 
 function nosInjectStyleOnce(){
   if(document.getElementById('nos-style')) return;
@@ -37,7 +69,7 @@ function nosInjectStyleOnce(){
     .nos-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px;}
     .nos-card{border:1px solid var(--gridline,#ddd); border-radius:10px; overflow:hidden; background:var(--bg,#f7f7f5);}
     .nos-card-img{width:100%; height:120px; object-fit:contain; background:#fff; display:block;}
-    .nos-card-img-placeholder{width:100%; height:120px; background:#eee; display:flex; align-items:center; justify-content:center; color:var(--muted,#999); font-size:12px;}
+    .nos-card-img-placeholder{width:100%; height:120px; background:#eee; display:flex; align-items:center; justify-content:center; color:var(--muted,#999); font-size:12px; text-align:center; padding:0 6px; box-sizing:border-box;}
     .nos-card-body{padding:8px 10px;}
     .nos-card-name{font-size:13px; font-weight:700; line-height:1.35; margin-bottom:4px;}
     .nos-card-meta{font-size:11.5px; color:var(--muted,#888); display:flex; flex-wrap:wrap; gap:4px 8px;}
@@ -51,12 +83,13 @@ function nosInjectStyleOnce(){
     .nos-filelist li{display:flex; align-items:center; gap:8px; padding:8px 12px; border:1px solid var(--gridline,#ddd); border-radius:8px; margin-bottom:6px; font-size:13.5px; background:var(--card,#fff);}
     .nos-filelist button{margin-inline-start:auto; border:none; background:none; color:#B4611E; cursor:pointer; font-size:13px;}
 
-    .nos-actions{display:flex; gap:12px; margin-bottom:16px;}
+    .nos-actions{display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap;}
     .nos-primary{background:var(--brand,#4E7A3A); color:#fff; border:none; border-radius:10px; padding:13px 22px; font-family:inherit; font-size:15px; font-weight:800; cursor:pointer;}
     .nos-primary:disabled{background:#B7C4AE; cursor:not-allowed;}
     .nos-secondary{background:var(--card,#fff); border:1px solid var(--gridline,#ddd); border-radius:10px; padding:13px 18px; font-family:inherit; font-size:14px; font-weight:600; cursor:pointer;}
+    .nos-secondary:disabled{opacity:.5; cursor:not-allowed;}
 
-    .nos-status{margin-bottom:16px; padding:12px 14px; border-radius:8px; font-size:13.5px; display:none; align-items:center; gap:10px;}
+    .nos-status{margin-bottom:16px; padding:12px 14px; border-radius:8px; font-size:13.5px; display:none; align-items:center; gap:10px; flex-wrap:wrap;}
     .nos-status.show{display:flex;}
     .nos-status.busy{background:#EAF1E4; color:#3D6B2E;}
     .nos-status.error{background:#FBECDD; color:#B4611E;}
@@ -64,30 +97,239 @@ function nosInjectStyleOnce(){
     .nos-spinner{width:16px; height:16px; border:2.5px solid rgba(0,0,0,.15); border-top-color:currentColor; border-radius:50%; animation:nos-spin .8s linear infinite; flex-shrink:0;}
     @keyframes nos-spin{to{transform:rotate(360deg);}}
 
-    .nos-preview-batch{border:1px solid var(--gridline,#ddd); border-radius:10px; padding:14px 16px; margin-bottom:14px;}
+    .nos-preview-batch{border:1px solid var(--gridline,#ddd); border-radius:10px; padding:14px 16px; margin-bottom:14px; background:var(--card,#fff);}
     .nos-flag-row{color:#B4611E; font-size:12.5px; margin-top:4px;}
-    .nos-unmatched{border:1px dashed #B4611E; border-radius:8px; padding:10px; margin-top:10px; background:#FBECDD;}
-    .nos-drag-hint{font-size:12px; color:var(--muted,#888); margin-bottom:10px;}
-    .nos-dropzone{cursor:grab;}
-    .nos-dropzone.drag-over{outline:2px dashed var(--brand,#4E7A3A); outline-offset:-2px;}
+    .nos-unmatched{border:1px dashed #B4611E; border-radius:8px; padding:10px; margin-top:10px; background:#FBECDD; font-size:13px;}
+    .nos-drag-hint{font-size:12.5px; color:var(--muted,#777); margin-bottom:12px; line-height:1.5;}
     .nos-unmatched-strip{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;}
-    .nos-unmatched-strip img{width:70px; height:70px; object-fit:contain; border-radius:8px; background:#fff; border:1px solid var(--gridline,#ddd); cursor:grab;}
+    .nos-unmatched-slot{width:76px; height:76px; border-radius:8px; background:#fff; border:1px solid var(--gridline,#ddd); display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--muted,#999); overflow:hidden; position:relative;}
+    .nos-unmatched-slot img{width:100%; height:100%; object-fit:contain;}
 
     .nos-batch-actions{margin-inline-start:auto;}
-    .nos-icon-btn{border:1px solid var(--gridline,#ddd); background:var(--card,#fff); border-radius:6px; padding:3px 8px; font-size:12px; cursor:pointer; color:var(--muted,#888);}
+    .nos-icon-btn{border:1px solid var(--gridline,#ddd); background:var(--card,#fff); border-radius:6px; padding:3px 8px; font-size:12px; cursor:pointer; color:var(--muted,#888); font-family:inherit;}
     .nos-icon-btn.danger{color:#B4611E; border-color:#F0C9A8;}
     .nos-card-wrap{position:relative;}
-    .nos-card-del{position:absolute; top:4px; left:4px; background:rgba(255,255,255,.9); border:1px solid var(--gridline,#ddd); border-radius:50%; width:22px; height:22px; line-height:20px; text-align:center; cursor:pointer; font-size:12px; color:#B4611E; z-index:2;}
+    .nos-card-del{position:absolute; top:4px; left:4px; background:rgba(255,255,255,.9); border:1px solid var(--gridline,#ddd); border-radius:50%; width:24px; height:24px; line-height:22px; text-align:center; cursor:pointer; font-size:12px; color:#B4611E; z-index:3;}
     .nos-img-actions{display:flex; gap:4px; padding:5px 10px 0;}
-    .nos-img-actions button{flex:1; font-size:11px; padding:3px 4px; border:1px solid var(--gridline,#ddd); background:var(--card,#fff); border-radius:6px; cursor:pointer; color:var(--muted,#777);}
+    .nos-img-actions button{flex:1; font-size:11px; padding:4px 4px; border:1px solid var(--gridline,#ddd); background:var(--card,#fff); border-radius:6px; cursor:pointer; color:var(--muted,#777); font-family:inherit;}
     .nos-img-wrap{position:relative;}
-    .nos-zoom-btn{position:absolute; bottom:6px; left:6px; width:26px; height:26px; border-radius:50%; background:rgba(255,255,255,.9); border:1px solid var(--gridline,#ddd); display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--muted,#666); z-index:2;}
+    .nos-zoom-btn{position:absolute; bottom:6px; left:6px; width:28px; height:28px; border-radius:50%; background:rgba(255,255,255,.9); border:1px solid var(--gridline,#ddd); display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--muted,#666); z-index:2;}
+    .nos-site-note{font-size:11px; color:#3D6B2E; background:#EAF1E4; padding:3px 8px;}
+
+    /* ---- מסך "ממתין לאישורך" ---- */
+    .nos-review{border:2px solid #E0A458; background:#FFF8EE; border-radius:14px; padding:16px; margin-bottom:22px;}
+    .nos-review-title{font-size:17px; font-weight:800; color:#9A5414; margin-bottom:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+    .nos-review-sub{font-size:13px; color:#7A5530; margin-bottom:12px;}
+    .nos-review-bar{position:sticky; top:0; z-index:20; display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:#FFF8EE; padding:10px 0; margin-bottom:8px; border-bottom:1px solid #F0D9BA;}
+    .nos-dirty{font-size:12.5px; color:#9A5414; font-weight:700;}
+    .nos-pending-pill{display:inline-block; background:#E0A458; color:#fff; font-size:12px; font-weight:800; border-radius:999px; padding:2px 10px;}
+
+    /* ---- גרירה (עכבר + מגע) ---- */
+    .nos-draggable{cursor:grab; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-user-drag:none;}
+    .nos-dropzone{transition:outline-color .1s;}
+    .nos-dropzone.drag-over{outline:3px dashed var(--brand,#4E7A3A); outline-offset:-3px; background:rgba(78,122,58,.08);}
+    .nos-selected{outline:3px solid #E0A458 !important; outline-offset:-3px;}
+    .nos-drag-source{opacity:.35;}
+    .nos-ghost{position:fixed; z-index:99999; width:96px; height:96px; object-fit:contain; background:#fff; border:2px solid var(--brand,#4E7A3A); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.25); pointer-events:none; transform:translate(-50%,-60%) scale(1.05);}
+    body.nos-dragging, body.nos-dragging *{cursor:grabbing !important;}
   `;
   document.head.appendChild(style);
 }
 
 /* ============================================================
-   מסך 1: פיד לסניפים
+   מנוע גרירה אחד למחשב ולטלפון (Pointer Events)
+   ------------------------------------------------------------
+   * מחשב: לוחצים על תמונה וגוררים לריבוע אחר.
+   * טלפון: לחיצה ארוכה (חצי שנייה בערך) על תמונה, ואז גוררים —
+     תנועה מהירה בלי המתנה ממשיכה לגלול את המסך כרגיל.
+   * בנוסף, בלי גרירה בכלל: לחיצה על תמונה מסמנת אותה, ולחיצה על
+     ריבוע אחר מחליפה ביניהן (הכי נוח בטלפון קטן).
+   אלמנט שאפשר לגרור:  data-nos-drag="<key>"
+   אלמנט שאפשר להפיל עליו: data-nos-drop="<key>"  (class nos-dropzone)
+   ההחלטה מה קורה בהחלפה — בפונקציה שמועברת ל-nosDndBind.
+============================================================ */
+const nosDnd = {
+  root:null, onSwap:null,
+  pending:null,      // {key, el, x, y, pointerId, type, timer}
+  active:null,       // {key, el, ghost, overEl}
+  selectedKey:null,
+  suppressClick:false,
+  scrollTimer:null, lastY:0
+};
+const NOS_LONGPRESS_MS = 350;
+const NOS_MOVE_CANCEL_PX = 10;
+
+function nosDndBind(rootEl, onSwap){
+  nosDnd.root = rootEl;
+  nosDnd.onSwap = onSwap;
+  nosDnd.selectedKey = null;
+  if(rootEl.dataset.nosDndBound) return;
+  rootEl.dataset.nosDndBound = '1';
+  rootEl.addEventListener('pointerdown', nosDndPointerDown);
+  rootEl.addEventListener('click', nosDndClick, true);
+  rootEl.addEventListener('contextmenu', e => { if(e.target.closest('[data-nos-drag]')) e.preventDefault(); });
+  rootEl.addEventListener('dragstart', e => { if(e.target.closest('[data-nos-drag]')) e.preventDefault(); });
+}
+
+/* מונע גלילה של הדף רק בזמן שגוררים בפועל (חייב להיות listener לא-passive) */
+document.addEventListener('touchmove', function(e){
+  if(nosDnd.active || (nosDnd.pending && nosDnd.pending.armed)) e.preventDefault();
+}, {passive:false});
+
+function nosDndPointerDown(e){
+  if(e.button != null && e.button !== 0) return;
+  if(e.target.closest('.nos-zoom-btn, .nos-card-del, button')) return;
+  const el = e.target.closest('[data-nos-drag]');
+  if(!el || !nosDnd.root.contains(el)) return;
+  nosDndCancelPending();
+  const p = {key: el.dataset.nosDrag, el, x: e.clientX, y: e.clientY, pointerId: e.pointerId, type: e.pointerType, armed:false, timer:null};
+  nosDnd.pending = p;
+  if(e.pointerType === 'mouse'){
+    e.preventDefault(); // בלי סימון טקסט בזמן גרירה עם עכבר
+  } else {
+    p.timer = setTimeout(() => {
+      if(nosDnd.pending !== p) return;
+      p.armed = true;
+      if(navigator.vibrate) try { navigator.vibrate(15); } catch(_){}
+      nosDndStart(p.x, p.y);
+    }, NOS_LONGPRESS_MS);
+  }
+  window.addEventListener('pointermove', nosDndPointerMove, {passive:false});
+  window.addEventListener('pointerup', nosDndPointerUp);
+  window.addEventListener('pointercancel', nosDndPointerCancel);
+}
+
+function nosDndPointerMove(e){
+  const p = nosDnd.pending;
+  if(nosDnd.active){
+    e.preventDefault();
+    nosDndMoveGhost(e.clientX, e.clientY);
+    return;
+  }
+  if(!p) return;
+  const dist = Math.hypot(e.clientX - p.x, e.clientY - p.y);
+  if(p.type === 'mouse'){
+    if(dist > 5) nosDndStart(e.clientX, e.clientY);
+  } else {
+    p.x = e.clientX; p.y = e.clientY;
+    if(!p.armed && dist > NOS_MOVE_CANCEL_PX) nosDndCancelPending(); // המשתמש גולל — לא גרירה
+  }
+}
+
+function nosDndStart(x, y){
+  const p = nosDnd.pending;
+  if(!p) return;
+  const srcImg = p.el.tagName === 'IMG' ? p.el : p.el.querySelector('img');
+  if(!srcImg){ nosDndCancelPending(); return; }
+  const ghost = document.createElement('img');
+  ghost.className = 'nos-ghost';
+  ghost.src = srcImg.currentSrc || srcImg.src;
+  document.body.appendChild(ghost);
+  p.el.classList.add('nos-drag-source');
+  document.body.classList.add('nos-dragging');
+  nosDnd.active = {key: p.key, el: p.el, ghost, overEl:null};
+  nosDnd.selectedKey = null;
+  nosDndClearSelection();
+  nosDndMoveGhost(x, y);
+}
+
+function nosDndMoveGhost(x, y){
+  const a = nosDnd.active;
+  if(!a) return;
+  a.ghost.style.left = x + 'px';
+  a.ghost.style.top = y + 'px';
+  const under = document.elementFromPoint(x, y);
+  const target = under ? under.closest('[data-nos-drop]') : null;
+  const valid = target && nosDnd.root.contains(target) ? target : null;
+  if(a.overEl !== valid){
+    if(a.overEl) a.overEl.classList.remove('drag-over');
+    if(valid) valid.classList.add('drag-over');
+    a.overEl = valid;
+  }
+  /* גלילה אוטומטית כשמתקרבים לקצה המסך */
+  nosDnd.lastY = y;
+  const edge = 70;
+  if(y < edge || y > window.innerHeight - edge){
+    if(!nosDnd.scrollTimer){
+      nosDnd.scrollTimer = setInterval(() => {
+        if(!nosDnd.active){ clearInterval(nosDnd.scrollTimer); nosDnd.scrollTimer = null; return; }
+        const yy = nosDnd.lastY;
+        const step = yy < edge ? -14 : (yy > window.innerHeight - edge ? 14 : 0);
+        if(!step){ clearInterval(nosDnd.scrollTimer); nosDnd.scrollTimer = null; return; }
+        window.scrollBy(0, step);
+        const sc = document.querySelector('.main, #main, .content, main');
+        if(sc && sc.scrollHeight > sc.clientHeight) sc.scrollTop += step;
+      }, 30);
+    }
+  }
+}
+
+function nosDndPointerUp(e){
+  const a = nosDnd.active;
+  if(a){
+    const target = a.overEl;
+    const fromKey = a.key;
+    nosDndEndActive();
+    nosDnd.suppressClick = true;
+    setTimeout(() => { nosDnd.suppressClick = false; }, 350);
+    if(target && target.dataset.nosDrop !== fromKey && nosDnd.onSwap){
+      nosDnd.onSwap(fromKey, target.dataset.nosDrop);
+    }
+  }
+  nosDndCancelPending();
+}
+function nosDndPointerCancel(){
+  if(nosDnd.active) nosDndEndActive();
+  nosDndCancelPending();
+}
+
+function nosDndEndActive(){
+  const a = nosDnd.active;
+  if(!a) return;
+  if(a.ghost && a.ghost.parentNode) a.ghost.parentNode.removeChild(a.ghost);
+  if(a.overEl) a.overEl.classList.remove('drag-over');
+  if(a.el) a.el.classList.remove('nos-drag-source');
+  document.body.classList.remove('nos-dragging');
+  if(nosDnd.scrollTimer){ clearInterval(nosDnd.scrollTimer); nosDnd.scrollTimer = null; }
+  nosDnd.active = null;
+}
+
+function nosDndCancelPending(){
+  const p = nosDnd.pending;
+  if(p && p.timer) clearTimeout(p.timer);
+  nosDnd.pending = null;
+  window.removeEventListener('pointermove', nosDndPointerMove);
+  window.removeEventListener('pointerup', nosDndPointerUp);
+  window.removeEventListener('pointercancel', nosDndPointerCancel);
+}
+
+/* לחיצה: מסמנת תמונה, ולחיצה על ריבוע אחר מחליפה */
+function nosDndClick(e){
+  if(nosDnd.suppressClick){ e.preventDefault(); e.stopPropagation(); return; }
+  if(e.target.closest('.nos-zoom-btn, .nos-card-del, button')) return;
+  const drop = e.target.closest('[data-nos-drop]');
+  if(!drop || !nosDnd.root.contains(drop)) return;
+  const dragEl = e.target.closest('[data-nos-drag]');
+  if(nosDnd.selectedKey){
+    const from = nosDnd.selectedKey;
+    nosDnd.selectedKey = null;
+    nosDndClearSelection();
+    if(drop.dataset.nosDrop !== from && nosDnd.onSwap) nosDnd.onSwap(from, drop.dataset.nosDrop);
+    return;
+  }
+  if(dragEl){
+    nosDnd.selectedKey = dragEl.dataset.nosDrag;
+    dragEl.classList.add('nos-selected');
+    toast('נבחרה תמונה — לחצו על הריבוע שאליו היא שייכת');
+  }
+}
+function nosDndClearSelection(){
+  if(!nosDnd.root) return;
+  nosDnd.root.querySelectorAll('.nos-selected').forEach(el => el.classList.remove('nos-selected'));
+}
+
+/* ============================================================
+   מסך 1: פיד לסניפים (+ "ממתין לאישורך" למאשרים)
 ============================================================ */
 let nosFeedItems = null;
 let nosFeedLoaded = false;
@@ -96,11 +338,13 @@ let nosCatWaiting = false;
 function viewNewOnShelf(){
   nosInjectStyleOnce();
   setTimeout(nosLoadFeed, 0);
+  setTimeout(nosLoadPending, 0);
   return `
     <div class="page-head">
       <h1>${icon('cart')} חדש על המדף</h1>
       <p>מוצרים חדשים שנכנסו למדף · רכש · 14 הימים האחרונים</p>
     </div>
+    <div id="nos-review-root"></div>
     <div id="nos-feed-root"><div class="nos-empty">טוען...</div></div>
   `;
 }
@@ -117,7 +361,7 @@ function nosLoadFeed(){
     })
     .catch(err => {
       console.error('nosLoadFeed failed', err);
-      root.innerHTML = `<div class="nos-empty">שגיאה בטעינת הנתונים: ${err.message}</div>`;
+      root.innerHTML = `<div class="nos-empty">שגיאה בטעינת הנתונים: ${nosEsc(err.message)}</div>`;
     });
 }
 
@@ -140,12 +384,7 @@ function nosRenderFeed(){
     byId[item.batchId].products.push(item);
   });
 
-  /* תמונות מהאתר: הקטלוג נטען מהמטמון (או קריאה אחת), ואז מציירים שוב */
-  if(typeof catEnsureLoaded === 'function' && typeof cat !== 'undefined' && !cat.list.length && !nosCatWaiting){
-    nosCatWaiting = true;
-    catEnsureLoaded();
-    setTimeout(function(){ nosCatWaiting = false; if(cat.list.length && document.getElementById('nos-feed-root')) nosRenderFeed(); }, 2500);
-  }
+  nosEnsureCatalog(nosRenderFeed);
   const pendingStudio = isAdmin && nosFeedItems.some(i => /הרצל/.test(i.supplier||'') && i.imageUrl && !i.imageUrlOriginal && !i.studioReverted);
   root.innerHTML = `
     ${pendingStudio ? `<div class="nos-flag-row" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
@@ -155,9 +394,9 @@ function nosRenderFeed(){
     ${batches.map(b => `
     <div class="nos-batch">
       <div class="nos-batch-head">
-        <span class="nos-supplier">${b.supplier||'ספק'}</span>
-        <span class="nos-date">${b.dateText||''}</span>
-        ${b.note ? `<span class="nos-note">${b.note}</span>` : ''}
+        <span class="nos-supplier">${nosEsc(b.supplier||'ספק')}</span>
+        <span class="nos-date">${nosEsc(b.dateText||'')}</span>
+        ${b.note ? `<span class="nos-note">${nosEsc(b.note)}</span>` : ''}
         ${isAdmin ? `<span class="nos-batch-actions"><button class="nos-icon-btn danger" onclick="nosDeleteBatch('${b.batchId}')">🗑 מחק ספק זה</button></span>` : ''}
       </div>
       ${lastUpdatedHtmlForList(b.products)}
@@ -166,6 +405,15 @@ function nosRenderFeed(){
       </div>
     </div>
   `).join('')}`;
+}
+
+/* הקטלוג (תמונות מהאתר) נטען פעם אחת, ואז מציירים שוב */
+function nosEnsureCatalog(rerender){
+  if(typeof catEnsureLoaded === 'function' && typeof cat !== 'undefined' && !cat.list.length && !nosCatWaiting){
+    nosCatWaiting = true;
+    catEnsureLoaded();
+    setTimeout(function(){ nosCatWaiting = false; if(cat.list.length) rerender(); }, 2500);
+  }
 }
 
 /* ---------- תמונות: תמונה מהאתר > תמונת "סטודיו" > שיפור עדין ----------
@@ -230,13 +478,13 @@ function nosProductCard(p, isAdmin){
   const origForZoom = di && di.kind !== 'photo' ? (p.imageUrlOriginal || p.imageUrl || '') : '';
   const img = di
     ? `<div class="nos-img-wrap">
-         <img class="nos-card-img" ${nosImgAttrs(di.url, di.level)} alt="${p.name||''}" loading="lazy">
+         <img class="nos-card-img" ${nosImgAttrs(di.url, di.level)} alt="${nosEsc(p.name||'')}" loading="lazy">
          <div class="nos-zoom-btn" title="הגדל תמונה" onclick="nosOpenImageModal('${di.url}', ${di.level}, '${origForZoom}')">${icon('search')}</div>
        </div>`
     : `<div class="nos-card-img-placeholder">אין תמונה</div>`;
   const extraFields = Object.keys(p.fields||{})
     .filter(k => ['קוד','שם המוצר'].indexOf(k) === -1)
-    .map(k => `<span>${k}: ${p.fields[k]}</span>`)
+    .map(k => `<span>${nosEsc(k)}: ${nosEsc(p.fields[k])}</span>`)
     .join('');
   return `
     <div class="nos-card-wrap">
@@ -251,9 +499,9 @@ function nosProductCard(p, isAdmin){
           </div>
         ` : ''}
         <div class="nos-card-body">
-          <div class="nos-card-name">${p.name||'(ללא שם)'}</div>
+          <div class="nos-card-name">${nosEsc(p.name||'(ללא שם)')}</div>
           <div class="nos-card-meta">
-            ${p.code ? `<span>קוד: ${p.code}</span>` : ''}
+            ${p.code ? `<span>קוד: ${nosEsc(p.code)}</span>` : ''}
             ${extraFields}
           </div>
         </div>
@@ -262,7 +510,7 @@ function nosProductCard(p, isAdmin){
   `;
 }
 
-/* ---------- Admin management: delete product / batch, replace / remove image ---------- */
+/* ---------- Admin management (פיד שכבר אושר): delete product / batch, replace / remove image ---------- */
 
 /* ביטול עיבוד ה"סטודיו" לתמונה אחת — חוזרים לצילום המקורי */
 function nosRevertStudio(docId){
@@ -278,13 +526,7 @@ function nosRevertStudio(docId){
 /* עיבוד "סטודיו" לתמונות הרצל שכבר פורסמו (לפני שהעיבוד האוטומטי הופעל) */
 function nosRunStudioBackfill(btn){
   if(btn){ btn.disabled = true; btn.textContent = 'מעבד תמונות… (עד כמה דקות)'; }
-  firebase.auth().currentUser.getIdToken()
-    .then(idToken => fetch(NOS_CLOUD_FUNCTION_URL, {
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},
-      body: JSON.stringify({mode:'studio_backfill'})
-    }))
-    .then(r => r.json())
+  nosCallFunction({mode:'studio_backfill'})
     .then(res => {
       if(btn){ btn.disabled = false; btn.textContent = '✨ עיבוד תמונות הרצל'; }
       if(res.error){ toast('שגיאה: ' + res.error); return; }
@@ -328,7 +570,7 @@ function nosImageFileSelected(file){
     .then(result => db.collection('newOnShelf').doc(docId).update({imageUrl: result.secure_url, updatedAt: firebase.firestore.FieldValue.serverTimestamp()}))
     .then(() => { toast('התמונה עודכנה'); nosLoadFeed(); })
     .catch(err => toast('שגיאה בהעלאה: ' + err.message))
-    .finally(() => { nosImageUploadTargetId = null; });
+    .finally(() => { nosImageUploadTargetId = null; const inp = document.getElementById('nosImageUploadInput'); if(inp) inp.value = ''; });
 }
 
 function nosDeleteImage(docId){
@@ -339,7 +581,299 @@ function nosDeleteImage(docId){
 }
 
 /* ============================================================
-   מסך 2: העלאה (רכש)
+   "ממתין לאישורך" — בדיקה, תיקון שיוך תמונות, אישור ושליחת PUSH
+============================================================ */
+let nosReview = { items:[], deletedIds:[], dirty:false, busy:false, loaded:false };
+
+function nosLoadPending(){
+  const root = document.getElementById('nos-review-root');
+  if(!root || !nosIsApprover()) return;
+  root.innerHTML = `<div class="nos-review"><div class="nos-review-sub"><span class="nos-spinner" style="display:inline-block;vertical-align:middle;"></span> בודק אם יש עדכונים שממתינים לאישור...</div></div>`;
+  nosCallFunction({mode:'pending_list'})
+    .then(res => {
+      if(res.error){ root.innerHTML = `<div class="nos-review"><div class="nos-flag-row">⚠️ ${nosEsc(res.error)}</div></div>`; return; }
+      nosReview = { items: res.items || [], deletedIds:[], dirty:false, busy:false, loaded:true };
+      nosRenderReview();
+    })
+    .catch(err => {
+      root.innerHTML = `<div class="nos-review"><div class="nos-flag-row">⚠️ שגיאה בטעינת הממתינים לאישור: ${nosEsc(err.message)}</div></div>`;
+    });
+}
+
+function nosReviewProductsCount(){
+  return nosReview.items.filter(i => !i.unmatched).length;
+}
+
+function nosRenderReview(){
+  const root = document.getElementById('nos-review-root');
+  if(!root) return;
+  if(!nosReview.items.length){
+    root.innerHTML = '';
+    return;
+  }
+  nosEnsureCatalog(nosRenderReview);
+  /* קיבוץ לפי ספק/קובץ */
+  const batches = [];
+  const byId = {};
+  nosReview.items.forEach(item => {
+    if(!byId[item.batchId]){
+      byId[item.batchId] = { batchId:item.batchId, supplier:item.supplier, dateText:item.dateText, note:item.note, fileName:item.sourceFileName, products:[], unmatched:[] };
+      batches.push(byId[item.batchId]);
+    }
+    (item.unmatched ? byId[item.batchId].unmatched : byId[item.batchId].products).push(item);
+  });
+
+  const nProducts = nosReviewProductsCount();
+  const nNoImage = nosReview.items.filter(i => !i.unmatched && !i.imageUrl).length;
+  const nLeftover = nosReview.items.filter(i => i.unmatched && i.imageUrl).length;
+  const scrollY = window.scrollY;
+
+  root.innerHTML = `
+    <div class="nos-review" id="nosReviewBox">
+      <div class="nos-review-title">⏳ ממתין לאישורך <span class="nos-pending-pill">${nProducts} מוצרים · ${batches.length} ספקים</span></div>
+      <div class="nos-review-sub">הסניפים עוד לא רואים את זה ולא נשלח פוש. בדקו שכל תמונה בריבוע הנכון, ואז "אשר ושלח PUSH".</div>
+      <div class="nos-drag-hint">
+        💡 <b>במחשב:</b> גוררים תמונה עם העכבר לריבוע הנכון.
+        <b>בטלפון:</b> לחיצה ארוכה על התמונה ואז גוררים.
+        <b>או בלי לגרור:</b> לוחצים על תמונה ואז על הריבוע שאליו היא שייכת.
+        אם בריבוע היעד כבר יש תמונה — שתי התמונות מתחלפות, שום תמונה לא נמחקת.
+      </div>
+      <div class="nos-review-bar">
+        <button class="nos-primary" id="nosApproveBtn" onclick="nosApprovePending()" ${nosReview.busy ? 'disabled' : ''}>✅ אשר ושלח PUSH</button>
+        <button class="nos-secondary" onclick="nosSavePending()" ${nosReview.busy || !nosReview.dirty ? 'disabled' : ''}>💾 שמור טיוטה</button>
+        <button class="nos-secondary" onclick="nosReloadPending()" ${nosReview.busy ? 'disabled' : ''}>🔄 רענון</button>
+        ${nosReview.dirty ? `<span class="nos-dirty">● יש שינויים שלא נשמרו</span>` : ''}
+        ${nNoImage ? `<span class="nos-flag-row" style="margin:0;">${nNoImage} מוצרים בלי תמונה</span>` : ''}
+        ${nLeftover ? `<span class="nos-flag-row" style="margin:0;">${nLeftover} תמונות לא משויכות</span>` : ''}
+      </div>
+      <div class="nos-status" id="nosReviewStatus"></div>
+      <input type="file" id="nosReviewUploadInput" accept="image/*" style="display:none" onchange="nosReviewImageFileSelected(this.files[0])">
+      ${batches.map(b => `
+        <div class="nos-preview-batch">
+          <div class="nos-batch-head">
+            <span class="nos-supplier">${nosEsc(b.supplier||'(ספק לא זוהה)')}</span>
+            <span class="nos-date">${nosEsc(b.dateText||'')}</span>
+            ${b.note ? `<span class="nos-note">${nosEsc(b.note)}</span>` : ''}
+            <span class="nos-batch-actions"><button class="nos-icon-btn danger" onclick="nosReviewDeleteBatch('${b.batchId}')">🗑 הסר ספק זה</button></span>
+          </div>
+          <div class="nos-grid">
+            ${b.products.map(p => nosReviewCard(p)).join('')}
+          </div>
+          ${b.unmatched.length ? `
+            <div class="nos-unmatched">
+              ⚠ תמונות שלא שויכו בוודאות — גררו כל אחת לריבוע הנכון. תמונה שתישאר כאן <b>לא תפורסם</b> לסניפים.
+              <div class="nos-unmatched-strip">
+                ${b.unmatched.map(u => nosReviewUnmatchedSlot(u)).join('')}
+              </div>
+            </div>` : ''}
+        </div>
+      `).join('')}
+    </div>
+  `;
+  window.scrollTo(0, scrollY);
+  nosDndBind(document.getElementById('nosReviewBox'), nosReviewSwap);
+}
+
+function nosReviewCard(p){
+  const level = p.imageUrlOriginal ? 0 : 2;
+  const site = nosSiteImage(p);
+  const extraFields = Object.keys(p.fields||{})
+    .filter(k => ['קוד','שם המוצר'].indexOf(k) === -1)
+    .map(k => `<span>${nosEsc(k)}: ${nosEsc(p.fields[k])}</span>`)
+    .join('');
+  const img = p.imageUrl
+    ? `<div class="nos-img-wrap nos-dropzone" data-nos-drop="${p.id}">
+         <img class="nos-card-img nos-draggable" data-nos-drag="${p.id}" draggable="false" ${nosImgAttrs(p.imageUrl, level)} alt="${nosEsc(p.name||'')}">
+         <div class="nos-zoom-btn" title="הגדל תמונה" onclick="nosOpenImageModal('${p.imageUrl}', ${level}, '${p.imageUrlOriginal||''}')">${icon('search')}</div>
+       </div>`
+    : `<div class="nos-card-img-placeholder nos-dropzone" data-nos-drop="${p.id}">אין תמונה<br>גררו / לחצו לכאן</div>`;
+  return `
+    <div class="nos-card-wrap">
+      <div class="nos-card-del" title="הסר מוצר זה מהעדכון" onclick="nosReviewDelete('${p.id}')">✕</div>
+      <div class="nos-card">
+        ${img}
+        ${site ? `<div class="nos-site-note">🌐 כבר באתר — לסניפים תוצג תמונת האתר</div>` : ''}
+        <div class="nos-img-actions">
+          <button onclick="nosReviewTriggerUpload('${p.id}')">📷 העלה תמונה</button>
+          ${p.imageUrl ? `<button onclick="nosReviewToUnmatched('${p.id}')" title="מוציא את התמונה מהריבוע אל התמונות הלא משויכות">⤵ הוצא תמונה</button>` : ''}
+        </div>
+        <div class="nos-card-body">
+          <div class="nos-card-name">${nosEsc(p.name||'(ללא שם)')}</div>
+          <div class="nos-card-meta">
+            ${p.code ? `<span>קוד: ${nosEsc(p.code)}</span>` : ''}
+            ${extraFields}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function nosReviewUnmatchedSlot(u){
+  if(!u.imageUrl){
+    return `<div class="nos-unmatched-slot nos-dropzone" data-nos-drop="${u.id}">ריק</div>`;
+  }
+  const level = u.imageUrlOriginal ? 0 : 2;
+  return `<div class="nos-unmatched-slot nos-dropzone" data-nos-drop="${u.id}">
+      <img class="nos-draggable" data-nos-drag="${u.id}" draggable="false" ${nosImgAttrs(u.imageUrl, level)} ondblclick="nosOpenImageModal('${u.imageUrl}', ${level})" title="גררו לריבוע המוצר, או לחצו פעמיים להגדלה">
+    </div>`;
+}
+
+function nosReviewFind(id){
+  return nosReview.items.find(i => i.id === id);
+}
+
+/* החלפה בין שני ריבועים (מוצר↔מוצר, לא משויך↔מוצר). התמונה עוברת יחד
+   עם המקור של עיבוד ה"סטודיו" שלה. אם היעד ריק — זו פשוט העברה. */
+function nosReviewSwap(fromId, toId){
+  const a = nosReviewFind(fromId);
+  const b = nosReviewFind(toId);
+  if(!a || !b || a === b) return;
+  const tmpUrl = a.imageUrl, tmpOrig = a.imageUrlOriginal;
+  a.imageUrl = b.imageUrl || null;
+  a.imageUrlOriginal = b.imageUrlOriginal || null;
+  b.imageUrl = tmpUrl || null;
+  b.imageUrlOriginal = tmpOrig || null;
+  nosReview.dirty = true;
+  nosRenderReview();
+  toast(a.imageUrl ? 'התמונות הוחלפו' : 'התמונה הועברה');
+}
+
+/* "הוצא תמונה": מעביר את התמונה לרצועת הלא-משויכות של אותו ספק
+   (לריבוע ריק שם, או לריבוע חדש) — לא נמחקת. */
+function nosReviewToUnmatched(id){
+  const p = nosReviewFind(id);
+  if(!p || !p.imageUrl) return;
+  let slot = nosReview.items.find(i => i.unmatched && i.batchId === p.batchId && !i.imageUrl);
+  if(!slot){
+    /* אין ריבוע ריק — יוצרים ריבוע מקומי. הוא לא נשמר בשרת (לא קיים שם),
+       וממילא תמונות לא משויכות לא מתפרסמות. */
+    slot = { id:'local_' + Date.now() + '_' + Math.floor(Math.random()*1000), batchId:p.batchId, supplier:p.supplier, dateText:p.dateText, note:p.note,
+             unmatched:true, imageUrl:null, imageUrlOriginal:null, name:'(תמונה ללא שיוך ודאי)', fields:{}, order:9999, local:true };
+    nosReview.items.push(slot);
+  }
+  nosReviewSwap(p.id, slot.id);
+}
+
+function nosReviewDelete(id){
+  const p = nosReviewFind(id);
+  if(!p) return;
+  if(!confirm(`להסיר את "${p.name||'המוצר'}" מהעדכון? הוא לא יפורסם לסניפים.`)) return;
+  nosReview.items = nosReview.items.filter(i => i.id !== id);
+  if(!p.local) nosReview.deletedIds.push(id);
+  /* התמונה שלו לא נעלמת — עוברת ללא משויכות, אולי היא שייכת למוצר אחר */
+  if(p.imageUrl){
+    nosReview.items.push({ id:'local_' + Date.now(), batchId:p.batchId, supplier:p.supplier, dateText:p.dateText, note:p.note,
+      unmatched:true, imageUrl:p.imageUrl, imageUrlOriginal:p.imageUrlOriginal, name:'(תמונה ללא שיוך ודאי)', fields:{}, order:9999, local:true });
+  }
+  nosReview.dirty = true;
+  nosRenderReview();
+}
+
+function nosReviewDeleteBatch(batchId){
+  const items = nosReview.items.filter(i => i.batchId === batchId);
+  const n = items.filter(i => !i.unmatched).length;
+  if(!confirm(`להסיר את כל ${n} המוצרים של הספק הזה מהעדכון? הם לא יפורסמו לסניפים.`)) return;
+  items.forEach(i => { if(!i.local) nosReview.deletedIds.push(i.id); });
+  nosReview.items = nosReview.items.filter(i => i.batchId !== batchId);
+  nosReview.dirty = true;
+  nosRenderReview();
+}
+
+let nosReviewUploadTargetId = null;
+function nosReviewTriggerUpload(id){
+  nosReviewUploadTargetId = id;
+  document.getElementById('nosReviewUploadInput').click();
+}
+function nosReviewImageFileSelected(file){
+  const id = nosReviewUploadTargetId;
+  nosReviewUploadTargetId = null;
+  const inp = document.getElementById('nosReviewUploadInput');
+  if(!file || !id) return;
+  const p = nosReviewFind(id);
+  if(!p) return;
+  toast('מעלה תמונה...');
+  uploadFileToCloudinary(file)
+    .then(result => {
+      /* תמונה קודמת (אם הייתה) עוברת ללא משויכות ולא נמחקת */
+      if(p.imageUrl) nosReviewToUnmatched(p.id);
+      p.imageUrl = result.secure_url;
+      p.imageUrlOriginal = null;
+      nosReview.dirty = true;
+      nosRenderReview();
+      toast('התמונה הועלתה');
+    })
+    .catch(err => toast('שגיאה בהעלאה: ' + err.message))
+    .finally(() => { if(inp) inp.value = ''; });
+}
+
+function nosReviewPayloadItems(){
+  return nosReview.items
+    .filter(i => !i.local)
+    .map(i => ({id: i.id, imageUrl: i.imageUrl || null, imageUrlOriginal: i.imageUrlOriginal || null}));
+}
+
+function nosReviewSetStatus(kind, text){
+  const el = document.getElementById('nosReviewStatus');
+  if(!el) return;
+  el.className = 'nos-status show ' + kind;
+  el.innerHTML = (kind==='busy' ? '<span class="nos-spinner"></span>' : (kind==='success' ? '✅ ' : '⚠️ ')) + text;
+}
+
+function nosSavePending(){
+  if(nosReview.busy) return;
+  nosReview.busy = true;
+  nosRenderReview();
+  nosReviewSetStatus('busy', 'שומר טיוטה...');
+  nosCallFunction({mode:'pending_save', items: nosReviewPayloadItems(), deletedIds: nosReview.deletedIds})
+    .then(res => {
+      nosReview.busy = false;
+      if(res.error){ nosRenderReview(); nosReviewSetStatus('error', 'שגיאה: ' + nosEsc(res.error)); return; }
+      nosReview.dirty = false;
+      nosReview.deletedIds = [];
+      nosRenderReview();
+      toast('הטיוטה נשמרה — אפשר להמשיך גם ממכשיר אחר');
+    })
+    .catch(err => { nosReview.busy = false; nosRenderReview(); nosReviewSetStatus('error', 'שגיאה בתקשורת עם השרת: ' + nosEsc(err.message)); });
+}
+
+function nosReloadPending(){
+  if(nosReview.dirty && !confirm('יש שינויים שלא נשמרו. לרענן בכל זאת? השינויים יאבדו.')) return;
+  nosLoadPending();
+}
+
+function nosApprovePending(){
+  if(nosReview.busy) return;
+  const nProducts = nosReviewProductsCount();
+  if(!nProducts){ toast('אין מוצרים לאישור'); return; }
+  const nNoImage = nosReview.items.filter(i => !i.unmatched && !i.imageUrl).length;
+  const nLeftover = nosReview.items.filter(i => i.unmatched && i.imageUrl).length;
+  let msg = `לפרסם ${nProducts} מוצרים לכל הסניפים ולשלוח PUSH?`;
+  if(nNoImage) msg += `\n\n• ${nNoImage} מוצרים יפורסמו בלי תמונה.`;
+  if(nLeftover) msg += `\n• ${nLeftover} תמונות לא משויכות לא יפורסמו.`;
+  if(!confirm(msg)) return;
+  nosReview.busy = true;
+  nosRenderReview();
+  nosReviewSetStatus('busy', 'מפרסם לסניפים ושולח PUSH...');
+  nosCallFunction({mode:'pending_approve', items: nosReviewPayloadItems(), deletedIds: nosReview.deletedIds})
+    .then(res => {
+      nosReview.busy = false;
+      if(res.error){ nosRenderReview(); nosReviewSetStatus('error', 'שגיאה: ' + nosEsc(res.error)); return; }
+      nosReview = { items:[], deletedIds:[], dirty:false, busy:false, loaded:true };
+      const root = document.getElementById('nos-review-root');
+      if(root) root.innerHTML = `<div class="nos-status show success">פורסם! ${res.approved} מוצרים עלו לסניפים${res.pushSent ? ' ונשלח PUSH' : ' (הפוש לא נשלח — בדקו את הלוגים)'}.</div>`;
+      setTimeout(() => { const r = document.getElementById('nos-review-root'); if(r && !nosReview.items.length) r.innerHTML = ''; }, 6000);
+      nosLoadFeed();
+    })
+    .catch(err => {
+      nosReview.busy = false;
+      nosRenderReview();
+      nosReviewSetStatus('error', 'שגיאה בתקשורת עם השרת: ' + nosEsc(err.message) + ' — לפני שמנסים שוב, לחצו "רענון" ובדקו אם הפרסום בכל זאת הצליח.');
+    });
+}
+
+/* ============================================================
+   מסך 2: העלאה ידנית (רכש) → נשלח לאישור
 ============================================================ */
 let nosUploadState = { files:[], previewSummary:null };
 
@@ -349,7 +883,7 @@ function viewNewOnShelfUpload(){
   return `
     <div class="page-head">
       <h1>העלאת "חדש על המדף"</h1>
-      <p>ניהול תוכן · רכש</p>
+      <p>ניהול תוכן · רכש · כל העלאה עוברת אישור לפני שהיא מגיעה לסניפים</p>
     </div>
     <div id="nos-upload-root"></div>
   `;
@@ -367,7 +901,7 @@ function nosRenderUploadUI(){
     <ul class="nos-filelist" id="nosFileList"></ul>
     <div class="nos-actions">
       <button class="nos-secondary" onclick="nosRunPreview()">🔍 בדוק ותצוגה מקדימה</button>
-      <button class="nos-primary" id="nosPublishBtn" disabled onclick="nosPublish()">✅ פרסם לסניפים</button>
+      <button class="nos-primary" id="nosPublishBtn" disabled onclick="nosPublish()">📤 שלח לאישור</button>
     </div>
     <div class="nos-status" id="nosStatus"></div>
     <div id="nosPreviewRoot"></div>
@@ -397,7 +931,7 @@ function nosRenderFileList(){
   const list = document.getElementById('nosFileList');
   if(!list) return;
   list.innerHTML = nosUploadState.files.map((f,i) => `
-    <li>📄 ${f.name} <button onclick="nosRemoveFile(${i})">הסר</button></li>
+    <li>📄 ${nosEsc(f.name)} <button onclick="nosRemoveFile(${i})">הסר</button></li>
   `).join('');
 }
 
@@ -435,68 +969,68 @@ function nosRunPreview(){
   Promise.all(uploads)
     .then(fileRefs => {
       nosSetStatus('busy', 'הקבצים הועלו. מפענח ומשייך תמונות (יכול לקחת דקה-שתיים)...');
-      return firebase.auth().currentUser.getIdToken().then(idToken => ({idToken, fileRefs}));
+      return nosCallFunction({mode:'preview', files:fileRefs});
     })
-    .then(({idToken, fileRefs}) => fetch(NOS_CLOUD_FUNCTION_URL, {
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},
-      body: JSON.stringify({mode:'preview', files:fileRefs})
-    }))
-    .then(r => r.json())
     .then(summary => {
-      if(summary.error){ nosSetStatus('error', 'שגיאה: ' + summary.error); return; }
+      if(summary.error){ nosSetStatus('error', 'שגיאה: ' + nosEsc(summary.error)); return; }
       nosUploadState.previewSummary = summary;
       nosClearStatus();
       nosRenderPreview(summary);
       document.getElementById('nosPublishBtn').disabled = false;
     })
-    .catch(err => nosSetStatus('error', 'שגיאה בתקשורת עם השרת: ' + err.message));
+    .catch(err => nosSetStatus('error', 'שגיאה בתקשורת עם השרת: ' + nosEsc(err.message)));
 }
 
+/* מפתחות לגרירה במסך התצוגה המקדימה:
+   "p:<קובץ>:<מוצר>"  — ריבוע מוצר
+   "u:<קובץ>:<תמונה>" — תמונה לא משויכת */
 function nosRenderPreview(summary){
   const root = document.getElementById('nosPreviewRoot');
   root.innerHTML = `
-    <div class="nos-drag-hint">💡 אפשר לגרור תמונה בין מוצרים (גם מתוך "לא משויך") כדי לתקן שיוך שגוי, לפני הפרסום.</div>
+    <div class="nos-drag-hint">💡 אפשר להזיז תמונה בין מוצרים כבר כאן (גרירה בעכבר, לחיצה ארוכה וגרירה בטלפון, או לחיצה על תמונה ואז על הריבוע הנכון). בכל מקרה הכל יעבור אישור לפני שיגיע לסניפים.</div>
     ${summary.files.map((f, fi) => `
     <div class="nos-preview-batch">
       <div class="nos-batch-head">
-        <span class="nos-supplier">${f.supplier||'(ספק לא זוהה)'}</span>
-        <span class="nos-date">${f.dateText||''}</span>
+        <span class="nos-supplier">${nosEsc(f.supplier||'(ספק לא זוהה)')}</span>
+        <span class="nos-date">${nosEsc(f.dateText||'')}</span>
       </div>
       <div class="nos-grid">
         ${f.products.map((p, pi) => nosPreviewProductCard(fi, pi, p)).join('')}
       </div>
-      ${!f.supplier ? `<div class="nos-flag-row">⚠ לא זוהה שם ספק בקובץ ${f.fileName} - כדאי לבדוק ידנית לפני הפרסום</div>` : ''}
+      ${!f.supplier ? `<div class="nos-flag-row">⚠ לא זוהה שם ספק בקובץ ${nosEsc(f.fileName)} - כדאי לבדוק ידנית</div>` : ''}
+      ${(f.warnings||[]).map(w => `<div class="nos-flag-row">⚠ ${nosEsc(w)}</div>`).join('')}
       ${f.unmatchedImages && f.unmatchedImages.length ? `
         <div class="nos-unmatched">
-          ⚠ ${f.unmatchedImages.length} תמונות לא שויכו לוודאות מספיקה למוצר - גררו כל אחת למוצר הנכון:
-          <div class="nos-unmatched-strip" id="nos-unmatched-${fi}">
-            ${f.unmatchedImages.map((u, ui) => `<img src="${u.url}" draggable="true" ondragstart="nosDragStart(event, ${fi}, 'unmatched', ${ui})" ondblclick="nosOpenImageModal('${u.url}')" title="גררו למוצר, או לחצו פעמיים להגדלה">`).join('')}
+          ⚠ ${f.unmatchedImages.length} תמונות לא שויכו לוודאות מספיקה למוצר - הזיזו כל אחת למוצר הנכון:
+          <div class="nos-unmatched-strip">
+            ${f.unmatchedImages.map((u, ui) => `<div class="nos-unmatched-slot nos-dropzone" data-nos-drop="u:${fi}:${ui}"><img class="nos-draggable" data-nos-drag="u:${fi}:${ui}" draggable="false" src="${u.url}" ondblclick="nosOpenImageModal('${u.url}')" title="גררו למוצר, או לחצו פעמיים להגדלה"></div>`).join('')}
           </div>
         </div>` : ''}
     </div>
     `).join('')}
   `;
+  nosDndBind(root, nosPreviewSwap);
 }
 
 function nosPreviewProductCard(fi, pi, p){
+  const key = `p:${fi}:${pi}`;
   const img = p.imageUrl
-    ? `<div class="nos-img-wrap">
-         <img class="nos-card-img nos-dropzone" draggable="true" src="${p.imageUrl}" alt="${p.name||''}" ondragstart="nosDragStart(event, ${fi}, 'product', ${pi})" ondragover="event.preventDefault()" ondrop="nosDrop(event, ${fi}, ${pi})">
+    ? `<div class="nos-img-wrap nos-dropzone" data-nos-drop="${key}">
+         <img class="nos-card-img nos-draggable" data-nos-drag="${key}" draggable="false" src="${p.imageUrl}" alt="${nosEsc(p.name||'')}">
          <div class="nos-zoom-btn" title="הגדל תמונה" onclick="nosOpenImageModal('${p.imageUrl}')">${icon('search')}</div>
        </div>`
-    : `<div class="nos-card-img-placeholder nos-dropzone" ondragover="event.preventDefault()" ondrop="nosDrop(event, ${fi}, ${pi})">גררו תמונה לכאן</div>`;
+    : `<div class="nos-card-img-placeholder nos-dropzone" data-nos-drop="${key}">אין תמונה<br>גררו / לחצו לכאן</div>`;
   const extraFields = Object.keys(p.fields||{})
     .filter(k => ['קוד','שם המוצר'].indexOf(k) === -1)
-    .map(k => `<span>${k}: ${p.fields[k]}</span>`)
+    .map(k => `<span>${nosEsc(k)}: ${nosEsc(p.fields[k])}</span>`)
     .join('');
   return `
     <div class="nos-card">
       ${img}
       <div class="nos-card-body">
-        <div class="nos-card-name">${p.name||'(ללא שם)'}</div>
+        <div class="nos-card-name">${nosEsc(p.name||'(ללא שם)')}</div>
         <div class="nos-card-meta">
-          ${p.code ? `<span>קוד: ${p.code}</span>` : ''}
+          ${p.code ? `<span>קוד: ${nosEsc(p.code)}</span>` : ''}
           ${extraFields}
         </div>
       </div>
@@ -504,40 +1038,41 @@ function nosPreviewProductCard(fi, pi, p){
   `;
 }
 
-let nosDragSource = null; // {fileIdx, kind:'product'|'unmatched', index}
-
-function nosDragStart(ev, fileIdx, kind, index){
-  nosDragSource = {fileIdx, kind, index};
-  ev.dataTransfer.effectAllowed = 'move';
+/* מחזיר {get, set} לתמונה שמאחורי מפתח במסך התצוגה המקדימה */
+function nosPreviewSlot(key){
+  const files = nosUploadState.previewSummary && nosUploadState.previewSummary.files;
+  if(!files) return null;
+  const parts = String(key).split(':');
+  const f = files[+parts[1]];
+  if(!f) return null;
+  if(parts[0] === 'p'){
+    const p = f.products[+parts[2]];
+    if(!p) return null;
+    return {
+      get: () => ({url: p.imageUrl || null, orig: p.imageUrlOriginal || null}),
+      set: v => { p.imageUrl = v.url || null; p.imageUrlOriginal = v.orig || null; }
+    };
+  }
+  const list = f.unmatchedImages || (f.unmatchedImages = []);
+  const idx = +parts[2];
+  if(!list[idx]) return null;
+  return {
+    get: () => ({url: list[idx].url || null, orig: list[idx].orig || null}),
+    set: v => { list[idx] = {url: v.url || null, orig: v.orig || null}; }
+  };
 }
 
-function nosDrop(ev, targetFileIdx, targetProductIdx){
-  ev.preventDefault();
-  if(!nosDragSource) return;
-  const files = nosUploadState.previewSummary.files;
-  const targetProduct = files[targetFileIdx].products[targetProductIdx];
-  /* תמונה = זוג {url, orig} — המקור של עיבוד ה"סטודיו" עובר יחד איתה */
-  const oldTargetUrl = targetProduct.imageUrl || null;
-  const oldTargetOrig = targetProduct.imageUrlOriginal || null;
-
-  let sourceUrl = null, sourceOrig = null;
-  if(nosDragSource.kind === 'product'){
-    const sourceProduct = files[nosDragSource.fileIdx].products[nosDragSource.index];
-    sourceUrl = sourceProduct.imageUrl;
-    sourceOrig = sourceProduct.imageUrlOriginal || null;
-    sourceProduct.imageUrl = oldTargetUrl; // swap — the displaced image goes where the dragged one came from
-    sourceProduct.imageUrlOriginal = oldTargetOrig;
-  } else {
-    const list = files[nosDragSource.fileIdx].unmatchedImages;
-    sourceUrl = list[nosDragSource.index].url;
-    sourceOrig = list[nosDragSource.index].orig || null;
-    list.splice(nosDragSource.index, 1); // consumed — no longer "unmatched"
-    if(oldTargetUrl) list.push({url: oldTargetUrl, orig: oldTargetOrig}); // displaced image becomes unmatched instead of vanishing
-  }
-  targetProduct.imageUrl = sourceUrl;
-  targetProduct.imageUrlOriginal = sourceOrig;
-
-  nosDragSource = null;
+function nosPreviewSwap(fromKey, toKey){
+  const a = nosPreviewSlot(fromKey);
+  const b = nosPreviewSlot(toKey);
+  if(!a || !b) return;
+  const va = a.get(), vb = b.get();
+  a.set(vb);
+  b.set(va);
+  /* תמונה לא משויכת שהתרוקנה — יוצאת מהרשימה */
+  nosUploadState.previewSummary.files.forEach(f => {
+    if(f.unmatchedImages) f.unmatchedImages = f.unmatchedImages.filter(u => u && u.url);
+  });
   nosRenderPreview(nosUploadState.previewSummary);
 }
 
@@ -547,28 +1082,24 @@ function nosPublish(){
     return;
   }
   document.getElementById('nosPublishBtn').disabled = true;
-  nosSetStatus('busy', 'מפרסם לסניפים...');
-  firebase.auth().currentUser.getIdToken()
-    .then(idToken => fetch(NOS_CLOUD_FUNCTION_URL, {
-      method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},
-      body: JSON.stringify({mode:'publish', files: nosUploadState.previewSummary.files})
-    }))
-    .then(r => r.json())
+  nosSetStatus('busy', 'שולח לאישור...');
+  nosCallFunction({mode:'publish', files: nosUploadState.previewSummary.files})
     .then(result => {
       if(result.error){
-        nosSetStatus('error', 'שגיאה: ' + result.error);
+        nosSetStatus('error', 'שגיאה: ' + nosEsc(result.error));
         document.getElementById('nosPublishBtn').disabled = false;
         return;
       }
-      nosSetStatus('success', `פורסם בהצלחה! ${result.totalProducts} מוצרים נכתבו ל-Firestore.`);
-      if(typeof postFeedEvent==='function') postFeedEvent({department:'purchasing', view:'newOnShelf', icon:'🆕', title:'חדש על המדף: מוצרים חדשים', body:`${result.totalProducts} מוצרים חדשים`});
+      /* בלי פוש ובלי שורה בפיד — אלה יוצאים רק אחרי אישור */
+      nosSetStatus('success', `נשלח לאישור: ${result.totalProducts} מוצרים. הסניפים יראו אותם (ויקבלו PUSH) רק אחרי אישור.`
+        + (nosIsApprover() && typeof openDeptView === 'function'
+            ? ` <button class="nos-icon-btn" onclick="openDeptView('purchasing','newOnShelf')">לבדיקה ואישור עכשיו ←</button>` : ''));
       nosUploadState = { files:[], previewSummary:null };
       nosRenderFileList();
       document.getElementById('nosPreviewRoot').innerHTML = '';
     })
     .catch(err => {
-      nosSetStatus('error', 'שגיאה בתקשורת עם השרת: ' + err.message + ' - אם זה קרה אחרי המתנה ארוכה, ייתכן שהפרסום בכל זאת הצליח; בדקו את הפיד לפני שמנסים שוב.');
+      nosSetStatus('error', 'שגיאה בתקשורת עם השרת: ' + nosEsc(err.message) + ' - אם זה קרה אחרי המתנה ארוכה, ייתכן שזה בכל זאת נשלח לאישור; בדקו לפני שמנסים שוב.');
       document.getElementById('nosPublishBtn').disabled = false;
     });
 }
