@@ -1037,6 +1037,7 @@ function ppuSalePublish(){
   const byCode = {};
   p.promos.forEach(x => { byCode[x.code] = ppuSaleBookletDoc(x, label); });
   let fileUrl = null;
+  let archiveOk = false;
   let step = 'העלאת הקובץ';
 
   ppuSaleSetStatus('busy', 'מעלה את קובץ ה-PDF...');
@@ -1061,6 +1062,8 @@ function ppuSalePublish(){
     .then(function(){
       step = 'שמירה בארכיון (promoBookletArchive)';
       ppuSaleSetStatus('busy', 'שומר בארכיון...');
+      /* הארכיון משמש רק את "מכר מבצעים". אם אין הרשאת כתיבה אליו מהדפדפן
+         (firestore.rules) - לא עוצרים את הפרסום, רק מציגים אזהרה בסוף. */
       return db.collection('promoBookletArchive').doc(archiveKey).set({
         label: `SALE · ${label}`,
         codes: byCode,
@@ -1070,6 +1073,9 @@ function ppuSalePublish(){
         endDate: p.endDate || null,
         createdAt: now,
         createdBy: user.email,
+      }).then(function(){ archiveOk = true; }).catch(function(err){
+        console.warn('sale archive write failed (non-fatal)', err);
+        archiveOk = false;
       });
     })
     .then(function(){
@@ -1091,7 +1097,9 @@ function ppuSalePublish(){
     .then(function(){
       st.salePublishing = false;
       if(typeof postFeedEvent==='function') postFeedEvent({department:'purchasing', view:'promoBoard', icon:'🏷️', title:`SALE: ${label}`, body:`${p.promos.length} מבצעים לחברי מועדון — להזמנה ולשילוט`});
-      ppuSaleSetStatus('success', `פורסם בהצלחה! ${p.promos.length} מבצעי SALE מוצגים עכשיו לסניפים במסך "חוברת מבצעים", ונשמרו בארכיון בשם ${archiveKey}.`);
+      ppuSaleSetStatus('success', `פורסם בהצלחה! ${p.promos.length} מבצעי SALE מוצגים עכשיו לסניפים במסך "חוברת מבצעים"` + (archiveOk
+        ? `, ונשמרו בארכיון בשם ${archiveKey}.`
+        : `. ⚠ השמירה בארכיון (${archiveKey}) נכשלה בגלל הרשאות Firestore — זה לא משפיע על הסניפים, רק על ניתוח ה-SALE ב"מכר מבצעים".`));
     })
     .catch(function(err){
       st.salePublishing = false;
