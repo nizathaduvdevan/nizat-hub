@@ -19,6 +19,13 @@
    - ה-PDF שמופק כולל רק מבצעים שלא הוזמנו ו/או לא שולטו.
    - כפתורים לפתיחת קבצי ה-PDF המקוריים (לפי ספק / לפי תצוגה), מתוך
      siteTexts/purchasingPromoNotice שמסך ההעלאה של רכש כבר שומר בכל פרסום.
+
+   נובמבר 2026 - ימי SALE:
+   - מבצע שמסומן sale:true ב-promoBooklet (נכתב ממסך ההעלאה במצב SALE) הוא
+     ברמת מותג, בלי ברקודים: לא מצרפים אליו מוצרים מ-purchasingPromoItems
+     (שעלולים להישאר מהחוברת הקודמת), והספק/המחלקה/השילוט נלקחים מהמבצע עצמו.
+   - כשמוצג SALE (siteTexts.mode='sale') מופיע באנר עם שם ה-SALE, וכפתור
+     לפתיחת קובץ ה-SALE המקורי במקום שני קבצי החוברת הרגילה.
 ============================================================ */
 
 const PROMO_BOARD_OFFSHELF_SECTIONS = [
@@ -126,6 +133,9 @@ function pbInjectStyleOnce(){
     .pb-orig-btn:hover{background:rgba(78,122,58,.08);}
     .pb-done-toggle{border:1px dashed var(--gridline,#bbb); background:var(--card,#fff); border-radius:8px; padding:6px 12px; font-family:inherit; font-size:12.5px; cursor:pointer; color:var(--text,#333);}
     .pb-done-toggle.on{border-style:solid; border-color:#3D7A4F; background:#E7F2E9; color:#3D7A4F; font-weight:700;}
+    .pb-sale-banner{display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#FBECDD; color:#8A4A15; border:2px solid #B4611E; border-radius:10px; padding:10px 14px; font-size:14px; font-weight:800; margin-bottom:12px;}
+    .pb-sale-banner small{font-weight:500; font-size:12.5px; color:#8A4A15;}
+    .pb-signs{font-weight:700; color:var(--text,#333);}
     .pb-done-banner{background:#E7F2E9; color:#3D7A4F; border:1px solid #3D7A4F; border-radius:10px; padding:10px 14px; font-size:13px; margin-bottom:12px;}
     .pb-undo{position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:9999; display:none; align-items:center; gap:14px; background:#1B221E; color:#fff; border-radius:12px; padding:12px 16px; font-size:14px; box-shadow:0 8px 24px rgba(0,0,0,.3); max-width:92vw;}
     .pb-undo.open{display:flex;}
@@ -250,21 +260,31 @@ function pbBrandLogoFail(img){
 function pbLoadOriginalFiles(){
   db.collection('siteTexts').doc('purchasingPromoNotice').get().then(function(doc){
     const d = doc.exists ? (doc.data() || {}) : {};
-    pbOriginalFiles = {supplierUrl: d.supplierFileUrl || null, displayUrl: d.displayFileUrl || null, updatedAt: d.updatedAt || null};
+    pbOriginalFiles = {
+      supplierUrl: d.supplierFileUrl || null, displayUrl: d.displayFileUrl || null, updatedAt: d.updatedAt || null,
+      mode: d.mode || 'regular', saleUrl: d.saleFileUrl || null, saleLabel: d.saleLabel || null,
+    };
     if(promoBoardLoaded) renderPromoBoard();
   }).catch(function(err){
     console.warn('purchasingPromoNotice load failed:', err);
-    pbOriginalFiles = {supplierUrl:null, displayUrl:null, updatedAt:null};
+    pbOriginalFiles = {supplierUrl:null, displayUrl:null, updatedAt:null, mode:'regular', saleUrl:null, saleLabel:null};
   });
 }
 function pbOpenOriginal(kind){
   const f = pbOriginalFiles || {};
-  const url = kind === 'supplier' ? f.supplierUrl : f.displayUrl;
+  const url = kind === 'sale' ? f.saleUrl : (kind === 'supplier' ? f.supplierUrl : f.displayUrl);
   if(!url){ toast('הקובץ המקורי עדיין לא זמין'); return; }
   window.open(url, '_blank');
 }
 function pbOriginalFilesHtml(){
   const f = pbOriginalFiles || {};
+  if(f.mode === 'sale'){
+    return f.saleUrl ? `
+    <div class="pb-orig-row">
+      <span>📖 הקובץ המקורי:</span>
+      <button type="button" class="pb-orig-btn" onclick="pbOpenOriginal('sale')">📄 קובץ ה-SALE</button>
+    </div>` : '';
+  }
   if(!f.supplierUrl && !f.displayUrl) return '';
   return `
     <div class="pb-orig-row">
@@ -293,16 +313,19 @@ function promoBoardBuildRows(){
   Object.keys(booklet).forEach(c=>{ codeCounts[c]=(codeCounts[c]||0)+1; }); // booklet keys are unique doc ids, always 1 — kept for parity/documents only
   return Object.keys(booklet).map(function(code){
     const b = booklet[code];
-    const items = byCode[code] || [];
+    // מבצע SALE הוא ברמת מותג - לא מצרפים מוצרים (ברקודים) מהחוברת הקודמת
+    const items = b.sale ? [] : (byCode[code] || []);
     return {
       id: code, displayId: code, needsCheck:false,
       title: b.title || (items[0] ? items[0].name : null),
       items: items,
       price: b.price, template: b.template, notes: b.note||'', section: b.section,
-      dept: mostCommon(items.map(i=>i.dept)),
-      group: mostCommon(items.map(i=>i.group)),
-      supplier: mostCommon(items.map(i=>i.supplier)),
-      showOffShelf: PROMO_BOARD_OFFSHELF_SECTIONS.indexOf(b.section) !== -1,
+      dept: mostCommon(items.map(i=>i.dept)) || b.dept || null,
+      group: mostCommon(items.map(i=>i.group)) || b.group || null,
+      supplier: mostCommon(items.map(i=>i.supplier)) || b.supplier || null,
+      signs: b.signs || '',
+      sale: !!b.sale,
+      showOffShelf: (typeof b.offShelf === 'boolean') ? b.offShelf : PROMO_BOARD_OFFSHELF_SECTIONS.indexOf(b.section) !== -1,
     };
   });
 }
@@ -446,8 +469,11 @@ function renderPromoBoard(){
   // את המסומנים בלבד, כדי שאפשר יהיה לבטל סימון שנעשה בטעות.
   const rows = filteredRows.filter(r => pbShowDone ? doneInTab(r) : !doneInTab(r));
 
+  const saleOn = allRows.some(r=>r.sale);
+  const saleLabel = (pbOriginalFiles && pbOriginalFiles.saleLabel) || (allRows.find(r=>r.sale) ? ((appData.promoBooklet||{})[allRows.find(r=>r.sale).id]||{}).saleLabel : '') || '';
   let html = `
     ${lastUpdatedHtml({updatedAt: (pbOriginalFiles||{}).updatedAt || null})}
+    ${saleOn ? `<div class="pb-sale-banner">🏷️ SALE${saleLabel ? ' · ' + saleLabel : ''} <small>מבצעי ימי מכירות לחברי מועדון</small></div>` : ''}
     <div class="pb-toolbar">
       <div class="pb-search-row">
         <input type="text" id="pbSearchBox" list="pbSearchSuggestions" placeholder="חיפוש לפי שם מוצר, ברקוד, מספר מבצע או ספק..." value="${promoBoardSearch}">
@@ -507,8 +533,9 @@ function renderPromoBoard(){
             ` : ''}
             <div class="pb-meta">
               <span class="pb-price">${pbPriceLabel(row)}</span>
-              <span>${row.dept||''} / ${row.group||''}</span>
+              ${[row.dept,row.group].filter(Boolean).length ? `<span>${[row.dept,row.group].filter(Boolean).join(' / ')}</span>` : ''}
               ${row.section ? `<span class="pb-tag">📍 ${row.section}</span>` : ''}
+              ${row.signs ? `<span class="pb-signs">🪧 שילוט: ${row.signs}</span>` : ''}
             </div>
             ${row.notes ? `<div class="pb-note">📌 ${row.notes}</div>` : ''}
           </div>
