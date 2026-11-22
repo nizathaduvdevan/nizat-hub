@@ -315,6 +315,144 @@ const DEFAULT_PROMO_COLUMN_MAPPING = {
   'שוסט': 'ניצת תל אביב מרכז שוסטר',
   'עד ה': 'ניצת עד הלום'
 };
+/* פורמט הייצוא החדש של קובץ המכר (גיליון "TmpMibzaStoresSal", נובמבר 2026)
+   כותב בכותרות את מספר החנות + שם מלא ("01-ניצת תל-אביב", "65 הוד השרון")
+   במקום הקיצורים הישנים. סדר החנויות זהה לסדר הקיצורים במיפוי המאושר, ולכן
+   כל מספר חנות מצביע כאן על הקיצור המקביל - וממנו לסניף המאושר. כך הפורמט
+   החדש מזוהה אוטומטית בלי טופס אישור של 80 עמודות. */
+const PROMO_STORE_NUMBER_TO_ABBR = {
+  '1': 'ת\"א',
+  '2': 'י-ם',
+  '3': 'הרצל',
+  '4': 'רעננ',
+  '5': 'גוש',
+  '7': 'זכרון',
+  '8': 'חיפה',
+  '9': 'פ\"ת',
+  '11': 'ק. 8',
+  '12': 'עפול',
+  '13': 'אשקל',
+  '14': 'שמש',
+  '15': 'שוק',
+  '16': 'נתניה',
+  '17': 'פרדס',
+  '18': 'ישי',
+  '19': 'טבר',
+  '20': 'בוג',
+  '22': 'שרון',
+  '23': 'בנימינ',
+  '24': 'חורב',
+  '25': 'כרמי',
+  '26': 'באר7',
+  '27': 'אתא',
+  '28': 'יוקנ',
+  '32': 'רחוב',
+  '33': 'ראשון',
+  '34': 'מודיע',
+  '35': 'אריאל',
+  '36': 'קסטי',
+  '37': 'ברוד',
+  '38': 'סבא',
+  '39': 'רגבה',
+  '40': 'אשדוד',
+  '41': 'פינה',
+  '42': 'חולון',
+  '43': 'ביג7',
+  '44': 'מונד',
+  '45': 'טופ',
+  '46': 'ביתר',
+  '47': 'ר.צפון',
+  '48': 'יכין',
+  '50': 'אילת',
+  '51': 'טבעון',
+  '52': 'מוצק',
+  '53': 'ניות',
+  '54': 'מכבי',
+  '55': 'דיזנ',
+  '56': 'סמילנ',
+  '57': 'חדרה',
+  '58': 'כרכור',
+  '59': 'יהוד',
+  '60': 'אגריפס',
+  '61': 'גבעת',
+  '62': 'מבשרת',
+  '63': 'פיאנו',
+  '64': 'תלפיות',
+  '65': 'הוד',
+  '66': 'גן',
+  '67': 'ר.מערב',
+  '68': 'אפרת',
+  '69': 'פלור',
+  '70': 'נהריה',
+  '71': 'יבנה',
+  '72': 'ר.הרצל',
+  '73': 'שינקין',
+  '74': 'שרונה',
+  '75': 'אונו',
+  '76': 'מ.מרכז',
+  '77': 'אבן .י.',
+  '78': 'שוהם',
+  '79': 'ביו כפ\"ס',
+  '80': 'עקיבא',
+  '81': 'גת',
+  '82': 'ויתקין',
+  '83': 'חשמ',
+  '84': 'קדי',
+  '85': 'כורזי',
+  '86': 'שוסט',
+  '87': 'עד ה'
+
+};
+function promoStoreAbbrForHeader(col){
+  const m = String(col==null?'':col).match(/^\s*(\d{1,3})(?=\s|-|–|$)/);
+  return m ? (PROMO_STORE_NUMBER_TO_ABBR[String(parseInt(m[1],10))] || null) : null;
+}
+/* עמודות סיכום (למשל "סך הכל"/"סה\"כ"/"נמכרו ביח'") הן לא סניף. */
+function isPromoTotalsColumnHeader(h){
+  const norm = String(h).replace(/["'׳״`]/g,'').replace(/[-–]/g,' ').replace(/\s+/g,' ').trim();
+  if(norm==='סך הכל' || norm==='סך הכול' || norm==='סהכ' || norm.toLowerCase()==='total') return true;
+  return /^(סך הכו?ל|סהכ|total|נמכרו|נמכר|יחידות|כמות)(\s|$)/i.test(norm);
+}
+/* מזהה את מבנה הגיליון לפי הכותרות ולא לפי מיקום קבוע - כי הפורמט השתנה:
+   ישן:  קוד | תיאור | נמכרו ביח' | סניף | סניף | ...
+   חדש:  קוד מבצע | תאור מבצע | תאור במה | שם ספק | סניף | ... | סך הכול
+   (גם אם מוחקים ידנית את "תאור במה"/"שם ספק" - זה עדיין מזוהה)
+   קודם הקוד הניח שהסניפים מתחילים בעמודה 3 ושהסה"כ בעמודה 2 - בפורמט החדש
+   זה דילג על סניף 01 (תל אביב) ושמר את המכר שלו כ"סה"כ" של המוצר. */
+/* עמודות תיאור שאינן סניף (בקובץ המקורי יש גם "תאור במה" ו"שם ספק"). */
+const PROMO_NON_BRANCH_HEADER_RE = /קוד|תאור|תיאור|ספק|במה|ברקוד|מחלקה|קטגוריה|מותג|שם מוצר|שם מבצע/;
+function detectPromoSheetLayout(headerRow, dataRows){
+  const headers = headerRow || [];
+  dataRows = dataRows || [];
+  /* עמודה שרוב הערכים בה אינם מספרים היא עמודת טקסט ולא סניף. */
+  const mostlyText = i => {
+    let num=0, txt=0;
+    for(let r=0;r<dataRows.length && num+txt<40;r++){
+      const v = dataRows[r] ? dataRows[r][i] : null;
+      if(v==null || String(v).trim()==='') continue;
+      if(isNaN(Number(v))) txt++; else num++;
+    }
+    return txt>num;
+  };
+  const txt = i => String(headers[i]==null?'':headers[i]).trim();
+  let codeCol = headers.findIndex((h,i)=>/קוד/.test(txt(i)));
+  if(codeCol<0) codeCol = 0;
+  let titleCol = headers.findIndex((h,i)=>i!==codeCol && /תאור|תיאור|שם מבצע|שם מוצר/.test(txt(i)));
+  if(titleCol<0) titleCol = codeCol===0 ? 1 : 0;
+  let totalCol = -1;
+  const branchIdx = [];
+  for(let i=0;i<headers.length;i++){
+    if(i===codeCol || i===titleCol) continue;
+    const t = txt(i);
+    if(!t) continue;
+    if(isPromoTotalsColumnHeader(t)){ if(totalCol<0) totalCol = i; continue; }
+    /* כותרת שמתחילה במספר חנות היא תמיד סניף; אחרת מסננים עמודות תיאור. */
+    if(!promoStoreAbbrForHeader(t) && !/^\s*\d/.test(t) && PROMO_NON_BRANCH_HEADER_RE.test(t)) continue;
+    if(mostlyText(i)) continue;
+    branchIdx.push(i);
+  }
+  return {codeCol, titleCol, totalCol, branchIdx};
+}
 /* המיפוי המלא בפועל = ברירת המחדל + תוספות שנלמדו ונשמרו ב-Firestore. */
 function fullPromoColumnMapping(){
   /* סדר עדיפויות: מיפוי ישן כברירת מחדל < מה שנשמר ב-Firestore < המיפוי
@@ -382,7 +520,9 @@ function mapPromoColumnsToBranches(cols, manual, extra, dirNames, out){
   const used = new Set();
   const pending = [];
   cols.forEach(col=>{
-    const cands = [manual[col], extra[col], CONFIRMED_PROMO_COLUMN_MAPPING[col], DEFAULT_PROMO_COLUMN_MAPPING[col]];
+    const abbr = promoStoreAbbrForHeader(col);
+    const cands = [manual[col], extra[col], CONFIRMED_PROMO_COLUMN_MAPPING[col], DEFAULT_PROMO_COLUMN_MAPPING[col],
+                   abbr && CONFIRMED_PROMO_COLUMN_MAPPING[abbr], abbr && DEFAULT_PROMO_COLUMN_MAPPING[abbr]];
     for(let i=0;i<cands.length;i++){
       const r = resolvePromoBranchNameStrict(cands[i]);
       if(r && dirNames.has(r)){ out[col] = r; used.add(r); return; }
@@ -390,7 +530,9 @@ function mapPromoColumnsToBranches(cols, manual, extra, dirNames, out){
     pending.push(col);
   });
   pending.forEach(col=>{
-    const cands = [CONFIRMED_PROMO_COLUMN_MAPPING[col], DEFAULT_PROMO_COLUMN_MAPPING[col]];
+    const abbr = promoStoreAbbrForHeader(col);
+    const cands = [CONFIRMED_PROMO_COLUMN_MAPPING[col], DEFAULT_PROMO_COLUMN_MAPPING[col],
+                   abbr && CONFIRMED_PROMO_COLUMN_MAPPING[abbr], abbr && DEFAULT_PROMO_COLUMN_MAPPING[abbr]];
     for(let i=0;i<cands.length;i++){
       const r = resolvePromoBranchName(cands[i], used);
       if(r && dirNames.has(r) && !used.has(r)){ out[col] = r; used.add(r); return; }
@@ -561,14 +703,12 @@ function handlePromoExcelUpload(evt){
        סניף - נתפסות לפי המילה הראשונה בכותרת: סך הכל / סהכ / total /
        נמכרו / יחידות / כמות. סך היחידות לכל מוצר נלקח ממילא מעמודה 3
        (total) ואפשר לחשב אותו גם מסכום הסניפים. */
-    function isTotalsColumnHeader(h){
-      const norm = String(h).replace(/["'׳״`]/g,'').replace(/[-–]/g,' ').replace(/\s+/g,' ').trim();
-      if(norm==='סך הכל' || norm==='סך הכול' || norm==='סהכ' || norm.toLowerCase()==='total') return true;
-      return /^(סך הכו?ל|סהכ|total|נמכרו|נמכר|יחידות|כמות)(\s|$)/i.test(norm);
+    const layout = detectPromoSheetLayout(headers, rows.slice(1));
+    if(!layout.branchIdx.length){
+      if(statusEl) statusEl.textContent = 'לא נמצאו עמודות סניפים בשורת הכותרת של הקובץ.';
+      return;
     }
-    const branchCols = [...new Set(headers.slice(3)
-      .filter(h=>h!=null && String(h).trim()!=='' && !isTotalsColumnHeader(h))
-      .map(String))];
+    const branchCols = [...new Set(layout.branchIdx.map(i=>String(headers[i])))];
     const savedMapping = fullPromoColumnMapping();
     /* כל עמודה חייבת להיות ממופה לשם סניף שקיים *כרגע* ב-BRANCH_DIRECTORY,
        אחרת המכר נשמר תחת שם שאף סניף לא מזהה ("אין נתונים זמינים" אצל
@@ -730,7 +870,8 @@ function finalizePromoImport(mapping){
   if(!rows){ if(statusEl) statusEl.textContent = 'שגיאה: אין קובץ טעון.'; return; }
   /* הגנה אחרונה: אם שתי עמודות מצביעות על אותו סניף - לא מייבאים בכלל. */
   const targetCount = {};
-  (rows[0]||[]).slice(3).forEach(h=>{
+  const layout = detectPromoSheetLayout(rows[0]||[], rows.slice(1));
+  layout.branchIdx.map(i=>rows[0][i]).forEach(h=>{
     if(h==null) return;
     const t = mapping[String(h)];
     if(t) targetCount[t] = (targetCount[t]||0) + 1;
@@ -743,10 +884,10 @@ function finalizePromoImport(mapping){
   const products = [];
   for(let r=1;r<rows.length;r++){
     const row = rows[r];
-    if(!row || row[0]==null) continue;
-    const code = row[0], title = row[1], total = row[2];
+    if(!row || row[layout.codeCol]==null || String(row[layout.codeCol]).trim()==='') continue;
+    const code = row[layout.codeCol], title = row[layout.titleCol];
     const seen = {};
-    for(let c=3;c<row.length;c++){
+    for(const c of layout.branchIdx){
       const colHeader = rows[0][c];
       if(colHeader==null) continue;
       const branchName = mapping[String(colHeader)];
@@ -756,6 +897,9 @@ function finalizePromoImport(mapping){
       if(branchName && val!=null && val!=='' && !isNaN(Number(val))){ seen[branchName] = Number(val); }
     }
     const branches = Object.keys(seen).map(name=>({name, sales: seen[name]}));
+    const totalRaw = layout.totalCol>=0 ? row[layout.totalCol] : null;
+    const total = (totalRaw!=null && totalRaw!=='' && !isNaN(Number(totalRaw)))
+      ? Number(totalRaw) : branches.reduce((sum,b)=>sum+b.sales,0);
     products.push({code, title, total, branches});
   }
   if(statusEl) statusEl.textContent = `נמחקים ${(appData.promoProducts||[]).length} מוצרים ישנים...`;
