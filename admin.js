@@ -407,6 +407,16 @@ function promoStoreAbbrForHeader(col){
   const m = String(col==null?'':col).match(/^\s*(\d{1,3})(?=\s|-|–|$)/);
   return m ? (PROMO_STORE_NUMBER_TO_ABBR[String(parseInt(m[1],10))] || null) : null;
 }
+/* סניפים/עמודות שלא נכללים במכר מבצעים - מתעלמים מהם באופן גורף (לא
+   מוצגים לאישור, לא נשמרים, והמכר שלהם מקוזז מה"סך הכול" של כל מוצר).
+   הזיהוי לפי המספר שבתחילת כותרת העמודה, כך שגם אם הניסוח משתנה זה עדיין נתפס:
+   21 ניצת עמק רפאים | 29 אור יהודה | 49 רמת גן לא פעיל ישן |
+   501 קסם כרמיאל | 502 קסם חיפה | 503 קסם כפר ורדים | 96 מחסן ליקוט הזמנות */
+const PROMO_EXCLUDED_STORE_NUMBERS = new Set(['21','29','49','501','502','503','96']);
+function isPromoExcludedColumnHeader(h){
+  const m = String(h==null?'':h).match(/^\s*(\d{1,4})(?=\s|-|–|$)/);
+  return !!m && PROMO_EXCLUDED_STORE_NUMBERS.has(String(parseInt(m[1],10)));
+}
 /* עמודות סיכום (למשל "סך הכל"/"סה\"כ"/"נמכרו ביח'") הן לא סניף. */
 function isPromoTotalsColumnHeader(h){
   const norm = String(h).replace(/["'׳״`]/g,'').replace(/[-–]/g,' ').replace(/\s+/g,' ').trim();
@@ -441,17 +451,19 @@ function detectPromoSheetLayout(headerRow, dataRows){
   if(titleCol<0) titleCol = codeCol===0 ? 1 : 0;
   let totalCol = -1;
   const branchIdx = [];
+  const excludedIdx = [];
   for(let i=0;i<headers.length;i++){
     if(i===codeCol || i===titleCol) continue;
     const t = txt(i);
     if(!t) continue;
+    if(isPromoExcludedColumnHeader(t)){ excludedIdx.push(i); continue; }
     if(isPromoTotalsColumnHeader(t)){ if(totalCol<0) totalCol = i; continue; }
     /* כותרת שמתחילה במספר חנות היא תמיד סניף; אחרת מסננים עמודות תיאור. */
     if(!promoStoreAbbrForHeader(t) && !/^\s*\d/.test(t) && PROMO_NON_BRANCH_HEADER_RE.test(t)) continue;
     if(mostlyText(i)) continue;
     branchIdx.push(i);
   }
-  return {codeCol, titleCol, totalCol, branchIdx};
+  return {codeCol, titleCol, totalCol, branchIdx, excludedIdx};
 }
 /* המיפוי המלא בפועל = ברירת המחדל + תוספות שנלמדו ונשמרו ב-Firestore. */
 function fullPromoColumnMapping(){
@@ -898,8 +910,13 @@ function finalizePromoImport(mapping){
     }
     const branches = Object.keys(seen).map(name=>({name, sales: seen[name]}));
     const totalRaw = layout.totalCol>=0 ? row[layout.totalCol] : null;
+    /* ה"סך הכול" בקובץ כולל גם את הסניפים המוחרגים - מקזזים אותם. */
+    const excludedSum = (layout.excludedIdx||[]).reduce((sum,c)=>{
+      const v = row[c];
+      return sum + ((v!=null && v!=='' && !isNaN(Number(v))) ? Number(v) : 0);
+    },0);
     const total = (totalRaw!=null && totalRaw!=='' && !isNaN(Number(totalRaw)))
-      ? Number(totalRaw) : branches.reduce((sum,b)=>sum+b.sales,0);
+      ? Number(totalRaw) - excludedSum : branches.reduce((sum,b)=>sum+b.sales,0);
     products.push({code, title, total, branches});
   }
   if(statusEl) statusEl.textContent = `נמחקים ${(appData.promoProducts||[]).length} מוצרים ישנים...`;
