@@ -449,6 +449,9 @@ function detectPromoSheetLayout(headerRow, dataRows){
   if(codeCol<0) codeCol = 0;
   let titleCol = headers.findIndex((h,i)=>i!==codeCol && /תאור|תיאור|שם מבצע|שם מוצר/.test(txt(i)));
   if(titleCol<0) titleCol = codeCol===0 ? 1 : 0;
+  /* עמודת "שם ספק" - שורה בלי ספק (חנייה, הנחות מועדון, מבצעי ירקות פנימיים)
+     אינה מבצע רלוונטי ולא נקלטת. -1 אם אין עמודה כזו בקובץ. */
+  const supplierCol = headers.findIndex((h,i)=>/ספק/.test(txt(i)) && !/^\s*\d/.test(txt(i)));
   let totalCol = -1;
   const branchIdx = [];
   const excludedIdx = [];
@@ -463,7 +466,7 @@ function detectPromoSheetLayout(headerRow, dataRows){
     if(mostlyText(i)) continue;
     branchIdx.push(i);
   }
-  return {codeCol, titleCol, totalCol, branchIdx, excludedIdx};
+  return {codeCol, titleCol, totalCol, branchIdx, excludedIdx, supplierCol};
 }
 /* המיפוי המלא בפועל = ברירת המחדל + תוספות שנלמדו ונשמרו ב-Firestore. */
 function fullPromoColumnMapping(){
@@ -894,9 +897,12 @@ function finalizePromoImport(mapping){
     return;
   }
   const products = [];
+  let skippedNoSupplier = 0;
   for(let r=1;r<rows.length;r++){
     const row = rows[r];
     if(!row || row[layout.codeCol]==null || String(row[layout.codeCol]).trim()==='') continue;
+    /* מבצע בלי "שם ספק" - לא רלוונטי, מחריגים באופן גורף. */
+    if(layout.supplierCol>=0 && (row[layout.supplierCol]==null || String(row[layout.supplierCol]).trim()==='')){ skippedNoSupplier++; continue; }
     const code = row[layout.codeCol], title = row[layout.titleCol];
     const seen = {};
     for(const c of layout.branchIdx){
@@ -942,7 +948,8 @@ function finalizePromoImport(mapping){
     if(n>0) writeBatches.push(batch);
     return Promise.all(writeBatches.map(b=>b.commit()));
   }).then(function(){
-    if(statusEl) statusEl.textContent = `הועלו בהצלחה ${products.length} מוצרים.`;
+    if(statusEl) statusEl.textContent = `הועלו בהצלחה ${products.length} מוצרים.`
+      + (skippedNoSupplier ? ` (${skippedNoSupplier} מבצעים בלי שם ספק הוחרגו)` : '');
     pendingPromoImportRows = null;
     toast('נתוני מכר מבצעים עודכנו בהצלחה');
     if(typeof postFeedEvent==='function') postFeedEvent({department:'purchasing', view:'promoSales', icon:'📊', title:'מכר מבצעים עודכן', body:`נתוני מכר של ${products.length} מבצעים`});
