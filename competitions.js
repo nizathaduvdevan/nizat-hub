@@ -279,7 +279,8 @@ function renderGroupForBranch(comp, g, b){
     const px = x.target>0 ? x.sales/x.target : 0, py = y.target>0 ? y.sales/y.target : 0;
     return py-px || y.sales-x.sales;
   });
-  const myRank = rankedGroup.findIndex(x=>x.rawName===b.rawName) + 1;
+  /* דירוג רק לסניף שכבר יש לו מכירות — ביום הראשון של התחרות (כולם 0) לא מציגים "מקום X" */
+  const myRank = (b.sales>0) ? rankedGroup.filter(x=>x.sales>0).findIndex(x=>x.rawName===b.rawName) + 1 : 0;
   const groupTotalTarget = g.branches.reduce((s,x)=>s+x.target,0);
   const groupTotalSales = g.branches.reduce((s,x)=>s+x.sales,0);
   const groupRemaining = groupTotalTarget - groupTotalSales;
@@ -333,7 +334,9 @@ function renderGroupsForAdmin(c){
     <div class="comp-groups">
       ${c.groups.map(g=>{
         const prizes = g.prizes.slice().sort((x,y)=>x.rank-y.rank);
-        const ranked = g.branches.slice().sort((a,b)=>{
+        /* רק סניפים עם מכירות בפועל (>0) נכנסים לדירוג. בתחילת תחרות, כשכולם על 0%,
+           אף סניף לא "מוכתר" — במקום שם הסניף מוצג "טרם נקבע". */
+        const ranked = g.branches.filter(x=>x.sales>0).sort((a,b)=>{
           const pa = a.target>0 ? a.sales/a.target : 0, pb = b.target>0 ? b.sales/b.target : 0;
           return pb-pa || b.sales-a.sales;
         });
@@ -351,7 +354,7 @@ function renderGroupsForAdmin(c){
               const label = (p.label || ('מקום '+p.rank)).replace(/:\s*$/,''); /* מסיר נקודתיים קיימות בסוף הכיתוב, כדי לא להכפיל אותן */
               return `<div class="prize-item" style="background:var(--page);color:var(--text-primary);border:1px solid var(--border);">
                 <span class="prize-rank" style="background:${rc.bg};color:${rc.text};">${p.rank}</span>
-                <span class="prize-text">${label}${winner?`: סניף ${winner.rawName}`:''} — ${p.text}</span>
+                <span class="prize-text">${label}${winner?`: סניף ${winner.rawName}`:': <span style="color:var(--muted);">טרם נקבע</span>'} — ${p.text}</span>
               </div>`;
             }).join('')}
           </div>` : ''}
@@ -540,14 +543,17 @@ function renderNetworkRanking(c, myKey){
     });
   });
   all.sort((x,y)=> y.pct-x.pct || y.sales-x.sales);
+  /* סניף בלי מכירות לא מקבל מספר מקום ולא הדגשת זהב/כסף/ארד */
+  let rankCounter = 0;
+  all.forEach(b=>{ b.rank = b.sales>0 ? ++rankCounter : null; });
   return `
     <div class="comp-foot" style="margin-top:14px;border-top:1px solid var(--gridline);padding-top:12px;">
       <button class="link-btn" onclick="toggleLB('net-${c.id}')">📊 השוואה ארצית — כל ${all.length} סניפי הרשת בתחרות זו <span id="lb-arrow-net-${c.id}">▾</span></button>
     </div>
     <div class="leaderboard" id="lb-net-${c.id}">
       ${all.map((b,idx)=>`
-        <div class="lb-row ${idx===0?'top1':idx===1?'top2':idx===2?'top3':''} ${b.rawName===myKey?'lb-mine':''}">
-          <div class="lb-rank">${idx+1}</div>
+        <div class="lb-row ${b.rank===1?'top1':b.rank===2?'top2':b.rank===3?'top3':''} ${b.rawName===myKey?'lb-mine':''}">
+          <div class="lb-rank">${b.rank || '–'}</div>
           <div class="lb-name">${b.rawName}${b.rawName===myKey?' (אתם)':''} <span style="color:var(--muted);font-weight:500;font-size:11px;">· ${b.groupName}</span></div>
           <div class="lb-score">${b.pct}%</div>
         </div>

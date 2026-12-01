@@ -543,7 +543,9 @@ function extractRawSalesTable(rows, sheet, headers){
   return tableRows;
 }
 function parseCompetitionSheet(rows, sheet){
-  const HEADER_NAME = 'שם חנות';
+  /* כותרת עמודת הסניף: מחלקת השיווק כותבת לפעמים "שם חנות" ולפעמים "סניף" / "שם סניף"
+     (למשל בקובץ "מותגי אמברוזיה"), ולכן מקבלים את כל הווריאציות. */
+  const HEADER_NAME_RE = /^(שם חנות|שם הסניף|שם סניף|סניף)$/;
   const groupLabelRe = /^קבוצה\s*(\d+)/;
   const rankRe = /^מקום\s+(\S+)\s*[:：]?\s*(.*)$/;
   const headers = [];
@@ -551,19 +553,20 @@ function parseCompetitionSheet(rows, sheet){
   rows.forEach((row,ri)=>{
     if(!row) return;
     for(let ci=0; ci<row.length; ci++){
-      if(cellText(row[ci]) !== HEADER_NAME) continue;
+      if(!HEADER_NAME_RE.test(cellText(row[ci]))) continue;
       /* העמודות מזוהות לפי שם הכותרת שלהן (ולא לפי מיקום קבוע), כך שעמודה
          נוספת כמו "נותר ליעד" / "נותר להגיע" בין "מכירות" ל"אחוז מהיעד" לא
          מזיזה את השאר. אם כותרת לא נמצאה — נופלים למיקום הקבוע הישן.
-         (אותה לוגיקה בדיוק כמו בסקריפט הסנכרון האוטומטי מ-Drive.) */
+         החיפוש נעשה לאורך כל שורת הכותרת (ולא רק 10 עמודות), כי בחלק מהקבצים
+         (למשל "עוד מוצר לסל" בפורמט xls) עמודת "מנהל אזור" רחוקה מאוד מהשאר. */
       const find = (re, fallback) => {
-        for(let cj=ci+1; cj<row.length && cj<=ci+10; cj++) if(re.test(cellText(row[cj]))) return cj;
+        for(let cj=ci+1; cj<row.length; cj++) if(re.test(cellText(row[cj]))) return cj;
         return fallback;
       };
       headers.push({
         rowIndex:ri, nameCol:ci,
-        targetCol: find(/^יעד$/, ci+1),
-        salesCol: find(/^(מכירות|סכום נמכר|נמכר)$/, ci+2),
+        targetCol: find(/^יעד/, ci+1), /* "יעד" / "יעד הצטרפות" */
+        salesCol: find(/^(מכירות|סכום נמכר|נמכר|סל|צירופים|הצטרפויות|כמות)$/, ci+2),
         pctCol: find(/^אחוז/, ci+3),
         managerCol: find(/^מנהל/, ci+4),
         remainingCol: find(/^נותר/, -1)
@@ -572,7 +575,7 @@ function parseCompetitionSheet(rows, sheet){
   });
   console.log('[parseCompetitionSheet] headers found:', headers.length, headers);
   if(!headers.length){
-    console.warn('[parseCompetitionSheet] לא נמצאה אף כותרת "שם חנות" בקובץ — בודקים דגימת תאים מהשורות הראשונות:',
+    console.warn('[parseCompetitionSheet] לא נמצאה אף כותרת "שם חנות"/"סניף" בקובץ — בודקים דגימת תאים מהשורות הראשונות:',
       rows.slice(0,5).map(r=>r ? r.slice(0,6) : r));
     return null;
   }
@@ -605,6 +608,19 @@ function parseCompetitionSheet(rows, sheet){
       }
       prizesByNum[num] = list;
     }
+  }
+  /* תחרות בלי חלוקה לקבוצות (למשל "עוד מוצר לסל"): אין כותרת "קבוצה 1" מעל הפרסים,
+     רק שורות "מקום ראשון: ..." מתחת ל"פרסים" — משייכים אותן לקבוצה 1. */
+  if(!Object.keys(prizesByNum).length){
+    const list = [];
+    for(let ri=0; ri<prizeSectionEnd; ri++){
+      const row = rows[ri]; if(!row) continue;
+      for(let ci=0; ci<row.length; ci++){
+        const rm = cellText(row[ci]).match(rankRe);
+        if(rm) list.push({rank: HEB_ORDINAL_RANK[rm[1]] || (list.length+1), label:'מקום '+rm[1], text: rm[2].trim()});
+      }
+    }
+    if(list.length) prizesByNum[1] = list;
   }
 
 
@@ -755,7 +771,7 @@ function handleFormExcelFile(evt){
       const rows = XLSX.utils.sheet_to_json(sheet, {header:1, raw:true, defval:null});
       const groups = parseCompetitionSheet(rows, sheet);
       if(!groups){
-        toast('לא הצלחתי לזהות מבנה תחרות בקובץ. ודאו שקיימות עמודות שם חנות / יעד / מכירות / אחוז מהיעד / מנהל אזור.');
+        toast('לא הצלחתי לזהות מבנה תחרות בקובץ. ודאו שקיימות עמודות שם חנות (או סניף) / יעד / מכירות / אחוז מהיעד / מנהל אזור.');
         evt.target.value = '';
         return;
       }
