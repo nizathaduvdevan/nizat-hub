@@ -1128,6 +1128,8 @@ function adminList(type){
   /* כל מחלקה רואה ומנהלת רק את התוכן שלה. תוכן ותיק בלי שדה department נחשב
      'marketing' דרך itemDepartment(), ולכן ממשיך להופיע אצל השיווק כרגיל. */
   const items = (appData[type]||[]).filter(it => canManageDepartment(itemDepartment(it)));
+  const bulk = BULK_DELETE_TYPES.indexOf(type) !== -1 && items.length > 0;
+  if(bulk) pruneAdminSelection(type);
   return `
     <div class="admin-toolbar">
       <div style="font-size:13px;color:var(--text-secondary);">${items.length} פריטים · ${titleMap[type]}</div>
@@ -1141,11 +1143,139 @@ function adminList(type){
     ${type==='competitions' ? `<input type="file" id="daily-report-input" accept=".xlsx,.xls" style="display:none;" onchange="handleDailyReportFile(event)">` : ''}
     ${type==='materials' ? `<input type="file" id="material-folder-input" webkitdirectory directory multiple style="display:none;" onchange="handleMaterialFolderUpload(event)">` : ''}
     ${type==='materials' ? `<input type="file" id="material-files-input" multiple style="display:none;" onchange="handleMaterialFilesUpload(event)">` : ''}
+    ${bulk ? `<div id="bulk-bar-${type}" class="card" style="position:sticky;top:0;z-index:5;padding:10px 14px;margin-bottom:10px;">${bulkBarInnerHtml(type)}</div>` : ''}
     <div class="card">
       ${items.map(it=>adminRow(type, it)).join('') || '<div class="empty-state">אין פריטים עדיין. לחצו על "הוספת פריט חדש".</div>'}
     </div>
   `;
 }
+
+/* ---------- מחיקה מרובה (כרגע במסך "חומרים") ----------
+   תיבת סימון לכל שורה + סרגל פעולות: סימון הכל / סימון לפי קטגוריה / ניקוי / מחיקת המסומנים.
+   הבחירה נשמרת בזיכרון (Set לכל סוג תוכן), כך שהיא לא נעלמת כשהמסך מתרענן מ-Firestore. */
+const BULK_DELETE_TYPES = ['materials'];
+const adminSelection = {};
+function adminSel(type){ return adminSelection[type] || (adminSelection[type] = new Set()); }
+function adminManageableItems(type){
+  return (appData[type]||[]).filter(it => canManageDepartment(itemDepartment(it)));
+}
+function pruneAdminSelection(type){
+  const ids = new Set(adminManageableItems(type).map(it=>String(it.id)));
+  const sel = adminSel(type);
+  [...sel].forEach(id=>{ if(!ids.has(id)) sel.delete(id); });
+}
+function bulkBarInnerHtml(type){
+  const items = adminManageableItems(type);
+  const sel = adminSel(type);
+  const n = sel.size;
+  const allChecked = items.length > 0 && n === items.length;
+  const cats = {};
+  items.forEach(it=>{ const c = it.category || 'ללא קטגוריה'; cats[c] = (cats[c]||0) + 1; });
+  const catOptions = Object.keys(cats).sort().map(c=>`<option value="${c.replace(/"/g,'&quot;')}">${c} (${cats[c]})</option>`).join('');
+  return `
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;">
+      <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;">
+        <input type="checkbox" ${allChecked?'checked':''} onchange="bulkSelectAll('${type}', this.checked)" style="width:17px;height:17px;cursor:pointer;">
+        סימון הכל
+      </label>
+      <select onchange="if(this.value){bulkSelectCategory('${type}', this.value);} this.value='';" style="padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;background:var(--surface,#fff);">
+        <option value="">סימון לפי קטגוריה…</option>
+        ${catOptions}
+      </select>
+      <span style="color:var(--text-secondary);">נבחרו <b>${n}</b> מתוך ${items.length}</span>
+      ${n ? `<button class="link-btn" onclick="bulkClearSelection('${type}')">ניקוי בחירה</button>` : ''}
+      <button class="btn-confirm btn-danger" style="margin-inline-start:auto;padding:7px 14px;font-size:13px;${n?'':'opacity:.45;cursor:not-allowed;'}" ${n?'':'disabled'} onclick="confirmBulkDelete('${type}')">🗑 מחיקת ${n||''} מסומנים</button>
+    </div>
+  `;
+}
+function refreshBulkUi(type){
+  const bar = document.getElementById('bulk-bar-'+type);
+  if(bar) bar.innerHTML = bulkBarInnerHtml(type);
+  const sel = adminSel(type);
+  document.querySelectorAll(`input[data-bulk-type="${type}"]`).forEach(cb=>{
+    const on = sel.has(cb.getAttribute('data-bulk-id'));
+    cb.checked = on;
+    const row = cb.closest('.admin-row');
+    if(row) row.style.background = on ? 'rgba(208,59,59,0.07)' : '';
+  });
+}
+function toggleAdminSelect(type, id, on){
+  const sel = adminSel(type);
+  if(on) sel.add(String(id)); else sel.delete(String(id));
+  refreshBulkUi(type);
+}
+function bulkSelectAll(type, on){
+  const sel = adminSel(type);
+  sel.clear();
+  if(on) adminManageableItems(type).forEach(it=>sel.add(String(it.id)));
+  refreshBulkUi(type);
+}
+function bulkSelectCategory(type, cat){
+  const sel = adminSel(type);
+  adminManageableItems(type).forEach(it=>{ if((it.category || 'ללא קטגוריה') === cat) sel.add(String(it.id)); });
+  refreshBulkUi(type);
+}
+function bulkClearSelection(type){
+  adminSel(type).clear();
+  refreshBulkUi(type);
+}
+let pendingBulkDelete = null;
+function confirmBulkDelete(type){
+  const ids = [...adminSel(type)];
+  if(!ids.length) return;
+  pendingBulkDelete = {type, ids};
+  const titles = ids.map(id=>{ const it = (appData[type]||[]).find(x=>String(x.id)===id); return it ? (it.title||it.name||'') : ''; }).filter(Boolean);
+  const preview = titles.slice(0,6).map(t=>`<li>${t}</li>`).join('');
+  const more = titles.length > 6 ? `<li style="color:var(--muted);">ועוד ${titles.length-6} פריטים…</li>` : '';
+  document.getElementById('modal-body').innerHTML = `
+    <h3>מחיקת ${ids.length} פריטים</h3>
+    <p style="font-size:13.5px;color:var(--text-secondary);line-height:1.6;">
+      האם למחוק <strong>${ids.length}</strong> פריטים בבת אחת? הפעולה בלתי הפיכה ותשפיע מיידית על התצוגה בכל הסניפים.
+    </p>
+    <ul style="font-size:12.5px;color:var(--text-secondary);margin:0 0 12px;padding-inline-start:18px;max-height:160px;overflow:auto;">${preview}${more}</ul>
+    <div class="modal-actions">
+      <button class="btn-secondary" onclick="closeModal()">ביטול</button>
+      <button class="btn-confirm btn-danger" id="bulk-delete-go" onclick="doBulkDelete()">מחיקת ${ids.length} פריטים</button>
+    </div>
+  `;
+  document.getElementById('modal-overlay').classList.add('open');
+}
+function doBulkDelete(){
+  if(previewMode){ toast('פעולה לא זמינה במצב תצוגה'); return; }
+  if(!pendingBulkDelete) return;
+  const {type, ids} = pendingBulkDelete;
+  pendingBulkDelete = null;
+  const btn = document.getElementById('bulk-delete-go');
+  if(btn){ btn.disabled = true; btn.textContent = 'מוחק…'; }
+  if(FIRESTORE_BACKED_TYPES.indexOf(type) !== -1 && firebaseReady){
+    /* Firestore מגביל ל-500 פעולות ב-batch — מחלקים למנות של 400 ומריצים ברצף */
+    const chunks = [];
+    for(let i=0; i<ids.length; i+=400) chunks.push(ids.slice(i, i+400));
+    let deleted = 0;
+    chunks.reduce((p, chunk)=>p.then(()=>{
+      const batch = db.batch();
+      chunk.forEach(id=>batch.delete(db.collection(type).doc(id)));
+      return batch.commit().then(()=>{ deleted += chunk.length; });
+    }), Promise.resolve())
+    .then(()=>{
+      adminSel(type).clear();
+      closeModal();
+      toast(`${deleted} פריטים נמחקו`);
+    })
+    .catch(err=>{
+      closeModal();
+      toast(`שגיאה במחיקה (נמחקו ${deleted} מתוך ${ids.length}): ${err.message}`);
+    });
+    return;
+  }
+  const idSet = new Set(ids);
+  appData[type] = (appData[type]||[]).filter(x=>!idSet.has(String(x.id)));
+  adminSel(type).clear();
+  closeModal();
+  renderContent();
+  toast(`${ids.length} פריטים נמחקו`);
+}
+
 function adminRow(type, it){
   let meta = '';
   if(type==='competitions') meta = `${STATUS_LABEL[it.status]} · <span dir="ltr">${it.start} – ${it.end}</span>${it.groups && it.groups.length ? ` · ${it.groups.length} קבוצות (מיובא מאקסל)` : ''}${it.salesUpdatedAt ? ` · מכירות עודכנו ${it.salesUpdatedAt}` : ''}`;
@@ -1157,8 +1287,11 @@ function adminRow(type, it){
       : ' · 🌐 ארצי';
     meta = `${it.category} · ${it.date}${it.endDate && it.endDate!==it.date ? ' – '+it.endDate : ''}${audienceLabel}`;
   }
+  const bulk = BULK_DELETE_TYPES.indexOf(type) !== -1;
+  const isSel = bulk && adminSel(type).has(String(it.id));
   return `
-    <div class="admin-row">
+    <div class="admin-row" ${isSel ? 'style="background:rgba(208,59,59,0.07);"' : ''}>
+      ${bulk ? `<input type="checkbox" data-bulk-type="${type}" data-bulk-id="${it.id}" ${isSel?'checked':''} onclick="event.stopPropagation();toggleAdminSelect('${type}', '${it.id}', this.checked)" style="width:18px;height:18px;flex-shrink:0;cursor:pointer;margin-inline-end:10px;" title="סימון למחיקה">` : ''}
       <div class="admin-row-main" style="cursor:pointer;" onclick="openForm('${type}', '${it.id}')">
         <div class="t">${it.title || it.name}</div>
         <div class="m">${meta}</div>
