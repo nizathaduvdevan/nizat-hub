@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>NIZAT HUB | מרכז עדכוני שיווק לסניפים</title>
+<link rel="stylesheet" href="main.css">
+
+<!-- PWA START: keep this block when editing with Claude -->
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#457a1f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="NIZAT HUB">
+<link rel="apple-touch-icon" href="./icons/icon-v2-192.png">
+<!-- PWA END -->
+
+</head>
+<body>
+
+<!-- ===================== LOGIN SCREEN ===================== -->
+<div id="login-screen" class="auth-pending">
+  <!-- מסך טעינה: הלוגו "ניצת הדובדבן hub" — הגלגל שליד hub מסתובב ומחליף
+       גוונים של ירוק, ומתחת פס טעינה. hub משורטט כ-SVG כדי שאפשר יהיה
+       להניע את הגלגל בנפרד. העיצוב והאנימציה ב-main.css -->
+  <div class="auth-splash" role="status" aria-label="טוען">
+    <div class="auth-logo">
+      <img class="auth-logo-he" src="./images/nizat-logo.png" alt="ניצת הדובדבן">
+      <svg class="auth-hub" viewBox="0 0 300 150" aria-hidden="true"><path d="M21 21V122M21 80A31 31 0 0 1 83 80V122" fill="none" stroke="#194020" stroke-width="22"/><circle cx="21" cy="21" r="11" fill="#194020"/><path d="M106 45V82A30 30 0 0 0 166 82V45" fill="none" stroke="#73a40e" stroke-width="22"/><path d="M193 14V122" fill="none" stroke="#194020" stroke-width="22"/><circle cx="193" cy="14" r="11" fill="#194020"/><circle cx="229" cy="79" r="32.5" fill="none" stroke="#194020" stroke-width="22"/><circle class="hub-wheel-cut" cx="263" cy="113" r="34.5"/><g class="hub-wheel"><path class="hub-seg" style="animation-delay:0.0s" d="M263.87 82.01A31 31 0 0 1 274.06 84.04L267.46 101.32A12.5 12.5 0 0 0 263.35 100.50Z"/><path class="hub-seg" style="animation-delay:-0.1s" d="M275.66 84.70A31 31 0 0 1 284.30 90.48L271.59 103.92A12.5 12.5 0 0 0 268.10 101.59Z"/><path class="hub-seg" style="animation-delay:-0.2s" d="M285.52 91.70A31 31 0 0 1 291.30 100.34L274.41 107.90A12.5 12.5 0 0 0 272.08 104.41Z"/><path class="hub-seg" style="animation-delay:-0.3s" d="M291.96 101.94A31 31 0 0 1 293.99 112.13L275.50 112.65A12.5 12.5 0 0 0 274.68 108.54Z"/><path class="hub-seg" style="animation-delay:-0.4s" d="M293.99 113.87A31 31 0 0 1 291.96 124.06L274.68 117.46A12.5 12.5 0 0 0 275.50 113.35Z"/><path class="hub-seg" style="animation-delay:-0.5s" d="M291.30 125.66A31 31 0 0 1 285.52 134.30L272.08 121.59A12.5 12.5 0 0 0 274.41 118.10Z"/><path class="hub-seg" style="animation-delay:-0.6s" d="M284.30 135.52A31 31 0 0 1 275.66 141.30L268.10 124.41A12.5 12.5 0 0 0 271.59 122.08Z"/><path class="hub-seg" style="animation-delay:-0.7s" d="M274.06 141.96A31 31 0 0 1 263.87 143.99L263.35 125.50A12.5 12.5 0 0 0 267.46 124.68Z"/><path class="hub-seg" style="animation-delay:-0.8s" d="M262.13 143.99A31 31 0 0 1 251.94 141.96L258.54 124.68A12.5 12.5 0 0 0 262.65 125.50Z"/><path class="hub-seg" style="animation-delay:-0.9s" d="M250.34 141.30A31 31 0 0 1 241.70 135.52L254.41 122.08A12.5 12.5 0 0 0 257.90 124.41Z"/><path class="hub-seg" style="animation-delay:-1.0s" d="M240.48 134.30A31 31 0 0 1 234.70 125.66L251.59 118.10A12.5 12.5 0 0 0 253.92 121.59Z"/><path class="hub-seg" style="animation-delay:-1.1s" d="M234.04 124.06A31 31 0 0 1 232.01 113.87L250.50 113.35A12.5 12.5 0 0 0 251.32 117.46Z"/><path class="hub-seg" style="animation-delay:-1.2s" d="M232.01 112.13A31 31 0 0 1 234.04 101.94L251.32 108.54A12.5 12.5 0 0 0 250.50 112.65Z"/><path class="hub-seg" style="animation-delay:-1.3s" d="M234.70 100.34A31 31 0 0 1 240.48 91.70L253.92 104.41A12.5 12.5 0 0 0 251.59 107.90Z"/><path class="hub-seg" style="animation-delay:-1.4s" d="M241.70 90.48A31 31 0 0 1 250.34 84.70L257.90 101.59A12.5 12.5 0 0 0 254.41 103.92Z"/><path class="hub-seg" style="animation-delay:-1.5s" d="M251.94 84.04A31 31 0 0 1 262.13 82.01L262.65 100.50A12.5 12.5 0 0 0 258.54 101.32Z"/></g></svg>
+    </div>
+    <div class="auth-loadbar" aria-hidden="true"><span></span></div>
+    <div class="auth-loading-text">טוען…</div>
+  </div>
+  <div class="login-overlay-box">
+    <div class="login-title">ברוכים הבאים ל-NIZAT HUB</div>
+    <p class="login-desc">הבית של הסניפים לעדכונים, משימות וכל מה שחדש מהשיווק.</p>
+
+    <button class="btn-primary" style="margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:10px;" onclick="nizatGoogleSignIn()">
+      <svg width="18" height="18" viewBox="0 0 18 18" style="flex:none;"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84c-.21 1.13-.84 2.09-1.8 2.73v2.27h2.91c1.7-1.57 2.69-3.88 2.69-6.64z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.91-2.27c-.81.54-1.84.86-3.05.86-2.34 0-4.33-1.58-5.04-3.71H.96v2.34C2.44 15.98 5.48 18 9 18z"/><path fill="#FBBC05" d="M3.96 10.7c-.18-.54-.28-1.11-.28-1.7s.1-1.16.28-1.7V4.96H.96C.35 6.18 0 7.55 0 9s.35 2.82.96 4.04l3-2.34z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0 5.48 0 2.44 2.02.96 4.96l3 2.34C4.67 5.16 6.66 3.58 9 3.58z"/></svg>
+      <span>המשך עם Google</span>
+    </button>
+    <p class="login-domain-hint">הכניסה באמצעות חשבון @nizat.co.il</p>
+  </div>
+</div>
+
+<!-- ===================== APP SCREEN ===================== -->
+<div id="app-screen">
+  <!-- ===== סרגל עליון (כיוון א׳): לוגו · "התראות" · כפתור אישי עם תפריט =====
+       (החיפוש הוסר בינתיים — הוא חיפש רק בכותרות ולא מצא מסכים/מוצרים.
+       search.js נשאר טעון ולא מזיק; אפשר להחזיר כשיהיה חיפוש שימושי.)
+       כל הפעולות (מצב כהה, התראות, צפייה כמשתמש, נגישות, התנתקות) עברו
+       לתפריט האישי. המזהים הישנים (user-label, user-avatar, theme-toggle,
+       push-enable-btn, push-blocked-btn, preview-toggle-btn) נשמרו בתוכו,
+       כך ש-auth.js / ui-utils.js ממשיכים לעבוד בלי שינוי. הלוגיקה של
+       התפריט ב-topbar.js, העיצוב בסוף main.css. -->
+  <div class="topbar">
+    <div class="topbar-right">
+      <div class="brand">
+        <img src="./images/nizat-logo.png" alt="ניצת הדובדבן" class="brand-logo-img brand-logo-sm">
+        <span class="brand-hub-chip">HUB</span>
+      </div>
+    </div>
+    <div class="topbar-left">
+      <div class="notif-wrap">
+        <!-- כפתור התראות: פעמון מלא + המילה "התראות" + מספר החדשות.
+             בטלפון נפתחת מגירה מלמטה, במחשב חלון מתחת לכפתור (notifications.js) -->
+        <button type="button" class="tb-notif-btn" id="notif-bell" onclick="closeUserMenu();toggleNotifPanel()" aria-label="התראות" aria-expanded="false" aria-controls="notif-panel">
+          <span class="tb-notif-ic"><svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true" style="vertical-align:-0.15em;flex:none;"><path fill="currentColor" d="M12 2.5a1.5 1.5 0 0 1 1.5 1.5v.6A6.5 6.5 0 0 1 18.5 11v3.6l1.7 2.3c.5.7 0 1.6-.8 1.6H4.6c-.8 0-1.3-.9-.8-1.6l1.7-2.3V11a6.5 6.5 0 0 1 5-6.4V4A1.5 1.5 0 0 1 12 2.5Z"/><path fill="currentColor" d="M9.5 19.5h5a2.5 2.5 0 0 1-5 0Z"/></svg></span>
+          <span class="tb-notif-label">התראות</span>
+          <span id="notif-badge" class="notif-badge" style="display:none;">0</span>
+        </button>
+        <div class="np-backdrop" id="notif-backdrop" onclick="closeNotifPanel()"></div>
+        <div id="notif-panel" class="notif-panel" role="dialog" aria-label="ההתראות שלי"></div>
+      </div>
+      <div class="user-menu-wrap" id="user-menu-wrap">
+        <button type="button" class="user-pill" id="user-menu-btn" onclick="toggleUserMenu()" aria-haspopup="true" aria-expanded="false" aria-controls="user-menu" aria-label="התפריט שלי">
+          <span class="avatar" id="user-avatar">ס</span>
+          <span class="user-pill-name" id="user-name"></span>
+          <svg class="ui-icon user-pill-chev" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="user-menu" id="user-menu" role="menu" aria-label="התפריט שלי">
+          <div class="um-head">
+            <span class="um-avatar" id="um-avatar"></span>
+            <div style="min-width:0;">
+              <div class="um-name" id="um-name"></div>
+              <div class="um-sub" id="um-sub"></div>
+              <span id="user-label" hidden>סניף רעננה</span>
+            </div>
+          </div>
+          <button type="button" class="um-item" role="menuitem" onclick="toggleTheme()">
+            <span class="um-ic" id="theme-toggle"><svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/></svg></span>
+            <span class="um-label">מצב כהה</span>
+            <span class="um-switch" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="um-item" role="menuitem" id="push-enable-btn" onclick="closeUserMenu();enablePushNotifications()" style="display:none;">
+            <span class="um-ic"><svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></span>
+            <span class="um-label">הפעלת התראות לטלפון</span>
+          </button>
+          <button type="button" class="um-item um-warn" role="menuitem" id="push-blocked-btn" onclick="closeUserMenu();showPushBlockedHelp()" style="display:none;">
+            <span class="um-ic"><svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6Z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></span>
+            <span class="um-label">ההתראות חסומות — איך פותחים?</span>
+          </button>
+          <button type="button" class="um-item" role="menuitem" id="preview-toggle-btn" onclick="closeUserMenu();openPreviewPicker()" style="display:none;">
+            <span class="um-ic"><svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>
+            <span class="um-label">צפייה כמשתמש אחר</span>
+            <span class="um-tag">מנהלים</span>
+          </button>
+          <button type="button" class="um-item" role="menuitem" onclick="event.stopPropagation();closeUserMenu();if(window.nizatA11y)nizatA11y.open();">
+            <span class="um-ic"><svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="4.3" r="1.9" fill="currentColor" stroke="none"/><path d="M5 8.5l7 1.6 7-1.6"/><path d="M12 10.1v5"/><path d="M12 15.1l-3.6 6M12 15.1l3.6 6"/></svg></span>
+            <span class="um-label">נגישות</span>
+          </button>
+          <button type="button" class="um-logout" role="menuitem" onclick="closeUserMenu();logout()">
+            <svg class="ui-icon" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
+            <span>התנתקות</span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="um-backdrop" id="um-backdrop" onclick="closeUserMenu()"></div>
+  </div>
+
+  <div id="preview-banner" style="display:none;"></div>
+
+  <div class="main-layout">
+    <div class="sidebar" id="sidebar"></div>
+
+    <div class="content" id="content"></div>
+  </div>
+
+  <div class="mobile-tabbar" id="mobile-tabbar"></div>
+  <div class="mobile-more-backdrop" id="mobile-more-backdrop" onclick="closeMobileMore()"></div>
+  <div class="mobile-more-sheet" id="mobile-more-sheet"></div>
+</div>
+
+<!-- ===================== MODAL ===================== -->
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal" id="modal-body"></div>
+</div>
+
+<div id="toast-wrap"></div>
+
+<!-- vendor/xlsx.full.min.js (881KB) הוסר מהטעינה הסטטית — נטען דינמית
+     רק כשבאמת פותחים ייבוא/ייצוא אקסל, דרך loadXlsxLib() ב-ui-utils.js. -->
+
+<!-- ============================================================
+     FIREBASE — פיילוט אחסון אמיתי
+     ------------------------------------------------------------
+     שלבים להפעלה (חד-פעמי):
+     1. https://console.firebase.google.com → צור פרויקט חדש (בחשבון Google שלך).
+     2. Build > Authentication > Sign-in method → הפעל "Google".
+     3. Build > Firestore Database → צור מסד נתונים (Start in production mode).
+        אחרי היצירה, בלשונית Rules הדבק (מגביל גישה למי שמחובר בלבד):
+          rules_version = '2';
+          service cloud.firestore {
+            match /databases/{database}/documents {
+              match /{document=**} {
+                allow read, write: if request.auth != null;
+              }
+            }
+          }
+     4. Project settings (⚙) > General > "Your apps" > הוסף אפליקציית Web (</>) → יופיע אובייקט קונפיג.
+     5. הדבק את הערכים במקום ה-PLACEHOLDER-ים למטה.
+     6. Build > Authentication > Settings > Authorized domains → הוסף את הדומיין שבו יתארח הקובץ (netlify וכו').
+     עד שלא יוגדר קונפיג אמיתי, שלד זה לא יפעיל שום דבר, והמערכת ממשיכה לעבוד במצב ההדגמה הקיים (זיכרון דפדפן).
+============================================================ -->
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-messaging-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.0/firebase-storage-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+<!-- סדר טעינה קריטי: firebase-init.js חייב להיטען לפני app-state.js —
+     app-state.js קורא ל-firebaseReady (מוגדר ב-firebase-init.js) כבר
+     בזמן טעינת הקובץ, לא רק בתוך פונקציה. שינוי הסדר לא יזרוק שגיאה,
+     אבל ישבש בשקט את BRANCH_DIRECTORY. -->
+<script src="firebase-init.js"></script>
+<script src="ui-utils.js"></script>
+<script src="app-state.js"></script>
+<script src="auth.js"></script>
+<script src="permissions.js"></script>
+<script src="ai-chat.js"></script>
+<script src="navigation.js"></script>
+<script src="app-updates.js"></script>
+<script src="dashboard.js"></script>
+<script src="competitions.js"></script>
+<script src="promo-sales.js"></script>
+<script src="instructions.js"></script>
+<script src="conversations.js"></script>
+<script src="home-cards.js"></script>
+<script src="materials.js"></script>
+<script src="events-calendar.js"></script>
+<script src="my-calendar.js"></script>
+<script src="area-manager.js"></script>
+<script src="comments.js"></script>
+<script src="stands.js"></script>
+<script src="admin.js"></script>
+<script src="search.js"></script>
+<script src="notifications.js"></script>
+<script src="topbar.js"></script>
+<script src="purchasing-promo-upload.js"></script>
+<script src="purchasing-promo-board.js"></script>
+<script src="new-on-shelf.js"></script>
+<script src="planograms.js"></script>
+<script src="marketing-guidelines.js"></script>
+<script src="product-catalog.js"></script>
+<script src="digital-forms.js"></script>
+<script src="gift-card-form.js"></script>
+<script src="manager-card-form.js"></script>
+<!-- נגישות: כפתור צף ♿ ותפריט הגדרות. עצמאי — לא תלוי באף קובץ אחר. -->
+<script src="accessibility.js"></script>
+
+<script>
+
+
+/* מסך נחיתה למחלקה שיש לה מסכי תוכן (בשונה מ-viewDepartmentEmpty, שמיועד
+   למחלקה שעדיין לא פרסמה כלום). מציג כרטיסי בחירה לכל מסך במחלקה. */
+function viewDepartmentLanding(deptKey){
+  const info = DEPARTMENTS[deptKey] || {label: deptKey};
+  const screens = visibleDepartmentScreens(deptKey);
+  return `
+    <div class="page-head">
+      <h1>${info.label}</h1>
+      <p>בחרו מה לצפות</p>
+    </div>
+    <div class="dashboard-actions-grid">
+      ${screens.map(s=>`<button class="dashboard-action-btn" onclick="goTo('${s.id}')"><span class="da-icon">${s.icon}</span><span class="da-label">${s.label}</span></button>`).join('')}
+    </div>
+  `;
+}
+
+/* ---------- Boot ---------- */
+initLogin();
+/* כשהמשתמש חוזר לטאב (למשל אחרי שהלך לשנות הרשאת התראות בהגדרות הדפדפן
+   ולחזר), מרעננים את מצב כפתורי ה-Push. */
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState === 'visible' && typeof updatePushButtonsVisibility === 'function') updatePushButtonsVisibility();
+});
+setInterval(tickCountdowns, 1000);
+checkStandReminders();
+setInterval(checkStandReminders, 5*60*1000);
+
+/* רענון בפתיחת האפליקציה (במקום הרענון הקבוע כל 10 דקות שהיה כאן).
+   הנתונים עצמם מתעדכנים בזמן אמת דרך Firestore, אבל גרסה חדשה של הקוד
+   נטענת רק בטעינה מחדש. לכן:
+     • פתיחה רגילה של האפליקציה — טוענת ממילא את הגרסה העדכנית.
+     • חזרה לאפליקציה שהייתה ברקע (מעבר מוואטסאפ, נעילת מסך וכו') — אם
+       היא הייתה ברקע לפחות REOPEN_RELOAD_MIN דקות, היא נטענת מחדש. מעבר
+       קצר (לבדוק הודעה וחזרה) לא מרענן, כדי לא להקפיץ את מה שקראו.
+   לא מרעננים אם יש חלון פתוח, אם מקלידים, או באמצע עריכת הנחיות שיווק —
+   כדי לא לאבד טקסט שלא נשמר. */
+const REOPEN_RELOAD_MIN = 5;
+let hubHiddenSince = null;
+function hubSafeToReload(){
+  const modalOverlay = document.getElementById('modal-overlay');
+  const modalOpen = modalOverlay && modalOverlay.classList.contains('open');
+  const typing = document.activeElement && (['INPUT','TEXTAREA'].includes(document.activeElement.tagName) || document.activeElement.isContentEditable);
+  const editing = typeof mgIsEditing === 'function' && mgIsEditing();
+  return !modalOpen && !typing && !editing;
+}
+document.addEventListener('visibilitychange', function(){
+  if(document.visibilityState === 'hidden'){
+    hubHiddenSince = Date.now();
+    return;
+  }
+  const awayMs = hubHiddenSince ? Date.now() - hubHiddenSince : 0;
+  hubHiddenSince = null;
+  if(awayMs >= REOPEN_RELOAD_MIN*60*1000 && hubSafeToReload()) location.reload();
+});
+</script>
+<!-- PWA UI START: keep this block when editing with Claude -->
+<div id="pwa-install-wrap" hidden style="position:fixed;z-index:99998;left:18px;bottom:18px;max-width:330px;font-family:inherit;direction:rtl;">
+  <button id="pwa-install-btn" type="button" style="border:0;border-radius:14px;padding:12px 16px;background:#457a1f;color:white;font:inherit;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.18);cursor:pointer;">התקן את NIZAT HUB</button>
+</div>
+<div id="pwa-ios-guide" hidden style="position:fixed;z-index:99999;inset:auto 16px 16px 16px;max-width:430px;margin:auto;background:#fff;color:#0b0b0b;border:1px solid rgba(11,11,11,.12);border-radius:16px;padding:16px;box-shadow:0 10px 35px rgba(0,0,0,.20);font-family:inherit;direction:rtl;">
+  <button id="pwa-ios-close" type="button" aria-label="סגור" style="float:left;border:0;background:transparent;font-size:20px;cursor:pointer">×</button>
+  <strong style="display:block;margin-bottom:6px">הוספת NIZAT HUB למסך הבית</strong>
+  <div style="font-size:14px;line-height:1.5">ב-Safari לחצו על כפתור השיתוף ובחרו <b>הוסף למסך הבית</b>.</div>
+</div>
+<div id="pwa-update-bar" hidden style="position:fixed;z-index:99999;right:16px;left:16px;bottom:16px;max-width:520px;margin:auto;background:#111;color:white;border-radius:14px;padding:12px 14px;box-shadow:0 10px 35px rgba(0,0,0,.25);font-family:inherit;direction:rtl;align-items:center;gap:12px;">
+  <span style="flex:1">קיימת גרסה חדשה של NIZAT HUB</span>
+  <button id="pwa-update-btn" type="button" style="border:0;border-radius:10px;padding:8px 12px;background:#fff;color:#111;font:inherit;font-weight:700;cursor:pointer">עדכן עכשיו</button>
+</div>
+<script src="pwa.js"></script>
+<!-- PWA UI END -->
+</body>
+</html>
