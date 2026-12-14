@@ -1529,7 +1529,7 @@ function promoProductCard(r, areaMode){
   const maxVal = Math.max(med, mine?mine.sales:0, ...compareList.map(valueForEntity), 1);
   const myPct = mine ? Math.min(100, (mine.sales/maxVal)*100) : 0;
   const barColor = !mine ? 'var(--muted)' : (mine.sales>=med*1.05 ? 'var(--good,#3B6D11)' : (mine.sales>=med*0.85 ? 'var(--blue,#185FA5)' : 'var(--critical,#A32D2D)'));
-  const unitLabel = mine ? mine.unitLabel : 'יחידות שנמכרו';
+  const unitLabel = mine ? mine.unitLabel : 'מימושי מבצעים';
   const mineRowLabel = areaMode ? session.areaLabel : 'הסניף שלכם';
   return `
     <div class="card" style="margin-bottom:10px;">
@@ -1537,7 +1537,7 @@ function promoProductCard(r, areaMode){
         <div style="font-weight:500;font-size:15px;">${p.title}</div>
         ${r.rank ? `<span style="font-size:12px;padding:3px 10px;border-radius:8px;background:${barColor==='var(--good,#3B6D11)'?'var(--bg-success,#EAF3DE)':barColor==='var(--critical,#A32D2D)'?'var(--bg-danger,#FCEBEB)':'var(--gridline,#f0f0f0)'};color:${barColor};white-space:nowrap;flex:none;">מקום ${r.rank} מתוך ${r.total}</span>` : ''}
       </div>
-      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">חציון הרשת: ${med.toFixed(1)} יחידות</div>
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">חציון הרשת: ${med.toFixed(1)} מימושים</div>
       ${mine ? `
         <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:4px;">
           <span style="font-size:22px;font-weight:500;">${mine.sales}</span>
