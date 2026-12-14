@@ -777,7 +777,7 @@ function handleFormExcelFile(evt){
       }
       pendingImportGroups = groups;
       const srcEl = document.getElementById('f-source-file');
-      if(srcEl) srcEl.value = file.name;
+      if(srcEl) srcEl.value = file.name.replace(/\s*\(\d+\)(?=\.[^.]+$)/,'').trim(); /* בלי " (3)" של הורדות כפולות */
       pendingImportManagerColors = groups.managerColors || {};
       pendingImportRawTable = groups.rawTable || null;
       pendingImportHeaderRowCells = groups.headerRowCells || null;
@@ -1154,7 +1154,7 @@ function handleDailyReportFile(evt){
       /* תחרות שעוד לא מקושרת לקובץ מקור: הקובץ של הדוח היומי הופך לקובץ המקור
          של הסנכרון האוטומטי מ-Drive. */
       const linkSource = !comp.sourceFileName;
-      if(linkSource){ comp.sourceFileName = file.name; comp.sourceFileId = null; comp.sourceModifiedTime = null; }
+      if(linkSource){ comp.sourceFileName = file.name.replace(/\s*\(\d+\)(?=\.[^.]+$)/,'').trim(); comp.sourceFileId = null; comp.sourceModifiedTime = null; }
       if(firebaseReady){
         const upd = {
           groups: comp.groups, managerColors: comp.managerColors || {}, rawTable: comp.rawTable || null,
