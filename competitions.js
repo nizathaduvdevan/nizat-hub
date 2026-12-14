@@ -139,12 +139,12 @@ function myAreaBranchBreakdown(product){
 function computeMyPromoValue(product){
   if(session.role==='branch' && session.branchInfo){
     const b = matchMyBranchInPromoProduct(product, session.branchInfo);
-    return b ? {sales:b.sales, label:'הסניף שלכם', unitLabel:'יחידות שנמכרו'} : null;
+    return b ? {sales:b.sales, label:'הסניף שלכם', unitLabel:'מימושי מבצעים'} : null;
   }
   if(session.role==='area' && session.areaLabel){
     const grouped = groupPromoProductByArea(product);
     const mine = grouped.find(a=>a.area===session.areaLabel);
-    return mine ? {sales: Math.round(mine.med*10)/10, label:`חציון האזור שלכם (${mine.count} סניפים)`, unitLabel:'יחידות (חציון)'} : null;
+    return mine ? {sales: Math.round(mine.med*10)/10, label:`חציון האזור שלכם (${mine.count} סניפים)`, unitLabel:'מימושי מבצעים (חציון)'} : null;
   }
   return null;
 }
