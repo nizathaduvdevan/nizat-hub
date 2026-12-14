@@ -776,6 +776,8 @@ function handleFormExcelFile(evt){
         return;
       }
       pendingImportGroups = groups;
+      const srcEl = document.getElementById('f-source-file');
+      if(srcEl) srcEl.value = file.name;
       pendingImportManagerColors = groups.managerColors || {};
       pendingImportRawTable = groups.rawTable || null;
       pendingImportHeaderRowCells = groups.headerRowCells || null;
@@ -1149,12 +1151,18 @@ function handleDailyReportFile(evt){
       }
 
       comp.salesUpdatedAt = todayHeb() + ' ' + new Date().toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});
+      /* תחרות שעוד לא מקושרת לקובץ מקור: הקובץ של הדוח היומי הופך לקובץ המקור
+         של הסנכרון האוטומטי מ-Drive. */
+      const linkSource = !comp.sourceFileName;
+      if(linkSource){ comp.sourceFileName = file.name; comp.sourceFileId = null; comp.sourceModifiedTime = null; }
       if(firebaseReady){
-        db.collection('competitions').doc(comp.id).update({
+        const upd = {
           groups: comp.groups, managerColors: comp.managerColors || {}, rawTable: comp.rawTable || null,
           headerRowCells: comp.headerRowCells || null, salesUpdatedAt: comp.salesUpdatedAt,
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-        })
+        };
+        if(linkSource){ upd.sourceFileName = comp.sourceFileName; upd.sourceFileId = null; upd.sourceModifiedTime = null; }
+        db.collection('competitions').doc(comp.id).update(upd)
           .then(()=>toast(`עודכנו ${updated} מתוך ${totalItems} סניפים בדוח.` + (unmatched.length ? ` (${unmatched.length} לא זוהו — ראו קונסול)` : '')))
           .catch(err=>toast('שגיאה בשמירת הדוח ל-Firestore: '+err.message));
       } else {

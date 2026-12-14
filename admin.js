@@ -1484,6 +1484,11 @@ function openForm(type, editId){
         <input type="file" id="f-excel-input" accept=".xlsx,.xls" style="display:none;" onchange="handleFormExcelFile(event)">
         <div class="field-hint" id="f-excel-status">${totalBranches ? `⚠️ העלאת קובץ חדש כאן תחליף לגמרי את ${item.groups.length} הקבוצות והנתונים הקיימים. השאירו את זה ריק אם אתם רק עורכים פרטים אחרים (כמו תאריכים או פרסים).` : 'האקסל יכול לכלול חלוקה לקבוצות, יעד ומכירות לכל סניף, וגם טווח תאריכים (אם קיים בקובץ) לזיהוי אוטומטי.'}</div>
       </div>
+      <div class="field">
+        <label>קובץ מקור לסנכרון אוטומטי מ-Drive</label>
+        <input id="f-source-file" dir="auto" value="${(item?.sourceFileName||'').replace(/"/g,'&quot;')}" placeholder="שם קובץ האקסל של התחרות ב-Drive">
+        <div class="field-hint">${item?.sourceFileId ? '🔗 מקושר לקובץ ב-Drive' + (item?.sourceSyncedAt ? ' · סונכרן לאחרונה: ' + item.sourceSyncedAt : '') + '. ' : ''}המכירות יתעדכנו אוטומטית מקובץ בשם הזה ב-Drive, בכל תיקייה שהוא נמצא בה. השם מתמלא לבד כשבוחרים קובץ אקסל למעלה. השאירו ריק כדי לבטל את הסנכרון.</div>
+      </div>
     `;
   } else if(type==='instructions'){
     const reqAction = item?.requiresAction || false;
@@ -1616,6 +1621,14 @@ function saveForm(){
       salesUpdatedAt: existing ? (existing.salesUpdatedAt || null) : null,
       unread: true
     };
+    /* סנכרון אוטומטי מ-Drive: סקריפט Apps Script מחפש קובץ בשם הזה בכל ה-Drive,
+       ושומר את המזהה הקבוע שלו (sourceFileId) אחרי שמצא אותו. אם שם הקובץ שונה
+       כאן, מאפסים את המזהה ואת זמן העדכון כדי שהסקריפט יחפש ויסנכרן מחדש. */
+    const srcName = (val('f-source-file')||'').trim();
+    const sameSource = !!(existing && srcName && existing.sourceFileName === srcName);
+    obj.sourceFileName = srcName || null;
+    obj.sourceFileId = sameSource ? (existing.sourceFileId || null) : null;
+    obj.sourceModifiedTime = sameSource ? (existing.sourceModifiedTime || null) : null;
     pendingImportGroups = null;
     pendingImportManagerColors = null;
     pendingImportRawTable = null;
