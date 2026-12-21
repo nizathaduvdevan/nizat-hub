@@ -14,6 +14,12 @@
 
    הוספת יכולת חדשה בעתיד = שורה אחת ב-APP_PERMISSIONS + בדיקה של
    hasPermission('שם_היכולת') במקום הרלוונטי בקוד.
+
+   בנוסף (דצמבר 2026): לשונית "שמות מנהלי סניפים" באותו מסך — בעלי המערכת
+   יכולים לשנות בעצמם את שם מנהל/ת הסניף שמוצג באפליקציה (כשמנהל מתחלף).
+   השמות נשמרים ב-config/branchDirectory (השדה manager של כל סניף ברשימה),
+   אותו מסמך ש-loadBranchDirectory() ב-app-state.js כבר קורא — כך שהשם
+   החדש מוצג בכל מקום באפליקציה בלי שינוי נוסף בקוד.
 ============================================================ */
 
 /* בעלי המערכת — תמיד מקבלים את כל ההרשאות, והם היחידים שרואים את מסך
@@ -120,8 +126,11 @@ function adminPermissions(){
     return `<div class="card"><div class="empty-state">המסך הזה זמין רק למנהלי המערכת.</div></div>`;
   }
   ensurePermissionsStyles();
+  if(permSubTab === 'names'){
+    return permSubTabsHtml() + adminBranchManagerNames();
+  }
   if(allPermissionDocs === null){
-    return `<div class="card"><div class="empty-state">טוען הרשאות…</div></div>`;
+    return permSubTabsHtml() + `<div class="card"><div class="empty-state">טוען הרשאות…</div></div>`;
   }
   const permKeys = Object.keys(APP_PERMISSIONS);
   const candidates = permissionCandidates();
@@ -163,7 +172,7 @@ function adminPermissions(){
     `;
   }).join('');
 
-  return `
+  return permSubTabsHtml() + `
     <div class="card">
       <p style="font-size:13px;color:var(--text-secondary);margin:0 0 12px;">
         כאן נותנים לעובדים יכולות נוספות באפליקציה. שינוי נכנס לתוקף מיד אצל העובד — בלי התנתקות.
@@ -241,6 +250,158 @@ function removeUserPermissions(email){
   }).catch(function(err){
     console.error('הסרת הרשאות נכשלה:', err);
     toast('ההסרה נכשלה');
+  });
+}
+
+/* ============================================================
+   שמות מנהלי סניפים — עריכה ע"י בעלי המערכת
+   ------------------------------------------------------------
+   כשמנהל/ת סניף מתחלף/ת, האפליקציה המשיכה להציג את השם הקודם (למשל
+   "שלום, גלית" אצל המנהלת החדשה בחורב חיפה). כאן משנים את השם בלחיצה.
+
+   השמירה נעשית בטרנזקציה: קוראים את המסמך העדכני מ-Firestore, משנים רק את
+   השדה manager של הסניף הנבחר (לפי המייל שלו), ושומרים — כך ששום שדה אחר
+   (טלפון, כתובת, אזור) ושום סניף אחר לא נדרסים.
+   ליד כל סניף נשמרים גם: השם הקודם, תאריך+שעה של העדכון ומי עדכן.
+
+   הסניף רואה את השם החדש בפעם הבאה שהאפליקציה נפתחת אצלו (או ברענון).
+============================================================ */
+let permSubTab = 'perms';        // 'perms' | 'names'
+let branchNamesFilter = '';
+let branchNamesLoadTried = false;
+
+function setPermSubTab(tab){
+  permSubTab = tab;
+  renderContent();
+}
+
+function permSubTabsHtml(){
+  return `
+    <div class="perm-subtabs">
+      <button type="button" class="admin-tab ${permSubTab==='perms'?'active':''}" onclick="setPermSubTab('perms')">🔐 הרשאות</button>
+      <button type="button" class="admin-tab ${permSubTab==='names'?'active':''}" onclick="setPermSubTab('names')">✏️ שמות מנהלי סניפים</button>
+    </div>`;
+}
+
+function adminBranchManagerNames(){
+  if(!isPermissionOwner()){
+    return `<div class="card"><div class="empty-state">המסך הזה זמין רק למנהלי המערכת.</div></div>`;
+  }
+  /* ספר הסניפים נטען בדרך כלל כבר בכניסה. אם עדיין לא — טוענים פעם אחת. */
+  if((!BRANCH_DIRECTORY || !BRANCH_DIRECTORY.length) && !branchNamesLoadTried){
+    branchNamesLoadTried = true;
+    loadBranchDirectory().then(function(){
+      if(ui.view === 'admin' && ui.adminTab === 'permissions' && permSubTab === 'names') renderContent();
+    });
+    return `<div class="card"><div class="empty-state">טוען את רשימת הסניפים…</div></div>`;
+  }
+  if(!BRANCH_DIRECTORY || !BRANCH_DIRECTORY.length){
+    return `<div class="card"><div class="empty-state">לא נמצאה רשימת סניפים (config/branchDirectory).</div></div>`;
+  }
+
+  const sorted = BRANCH_DIRECTORY.slice().sort(function(a,b){ return (a.name||'').localeCompare(b.name||'', 'he'); });
+  const rows = sorted.map(function(b, i){
+    const enc = encodeURIComponent(b.email || '');
+    const search = ((b.name||'') + ' ' + (b.manager||'') + ' ' + (b.area||'')).toLowerCase();
+    const updated = b.managerUpdatedDate
+      ? `<div class="bm-updated">עודכן לאחרונה בתאריך: ${esc(b.managerUpdatedDate)}${b.managerUpdatedTime ? `, שעה: ${esc(b.managerUpdatedTime)}` : ''}${b.previousManager ? ` · שם קודם: ${esc(b.previousManager)}` : ''}</div>`
+      : '';
+    return `
+      <div class="perm-row bm-row" data-search="${esc(search)}">
+        <div class="perm-who">
+          <div class="perm-name">${esc(b.name || '')}</div>
+          <div class="perm-sub">${b.area ? `אזור ${esc(b.area)} · ` : ''}<span dir="ltr">${esc(b.email || '')}</span></div>
+          ${updated}
+        </div>
+        <div class="bm-edit">
+          <input type="text" id="bm-input-${i}" maxlength="60" value="${esc(b.manager || '')}" placeholder="שם מנהל/ת הסניף"
+            onkeydown="if(event.key==='Enter'){saveBranchManagerName(decodeURIComponent('${enc}'), ${i}, document.getElementById('bm-btn-${i}'));}">
+          <button type="button" class="btn-primary" id="bm-btn-${i}"
+            onclick="saveBranchManagerName(decodeURIComponent('${enc}'), ${i}, this)">שמירה</button>
+        </div>
+      </div>`;
+  }).join('');
+
+  setTimeout(applyBranchNamesFilter, 0);
+  return `
+    <div class="card">
+      <p style="font-size:13px;color:var(--text-secondary);margin:0 0 12px;">
+        כאן משנים את שם מנהל/ת הסניף שמוצג באפליקציה (בברכה "שלום, …", בפינת המסך ובכל רשימה שבה מופיע שם המנהל).
+        הסניף יראה את השם החדש בפעם הבאה שהאפליקציה תיפתח אצלו.
+      </p>
+      <div class="perm-add" style="margin-bottom:6px;">
+        <input type="search" id="bm-filter" placeholder="חיפוש סניף או שם מנהל…" value="${esc(branchNamesFilter)}"
+          oninput="branchNamesFilter=this.value;applyBranchNamesFilter();">
+      </div>
+      <div id="bm-list">${rows}</div>
+      <div class="empty-state" id="bm-empty" style="display:none;">לא נמצא סניף מתאים לחיפוש.</div>
+    </div>
+  `;
+}
+
+/* סינון בצד הלקוח בלי לבנות את המסך מחדש — כדי לא לאבד פוקוס בשדה החיפוש. */
+function applyBranchNamesFilter(){
+  const q = (branchNamesFilter || '').trim().toLowerCase();
+  const rows = document.querySelectorAll('#bm-list .bm-row');
+  let shown = 0;
+  rows.forEach(function(r){
+    const ok = !q || (r.getAttribute('data-search') || '').indexOf(q) !== -1;
+    r.style.display = ok ? '' : 'none';
+    if(ok) shown++;
+  });
+  const empty = document.getElementById('bm-empty');
+  if(empty) empty.style.display = (rows.length && !shown) ? '' : 'none';
+}
+
+function saveBranchManagerName(email, idx, btn){
+  if(!isPermissionOwner()){ toast('רק מנהלי המערכת יכולים לשנות שמות'); return; }
+  if(previewMode){ toast('פעולה לא זמינה במצב תצוגה'); return; }
+  if(!firebaseReady || !db){ toast('אין חיבור ל-Firebase'); return; }
+  if(!email){ toast('לסניף הזה אין מייל ברשימה — לא ניתן לעדכן'); return; }
+
+  const input = document.getElementById('bm-input-' + idx);
+  const newName = (input ? input.value : '').replace(/\s+/g, ' ').trim();
+  const current = (BRANCH_DIRECTORY.find(function(b){ return b.email === email; }) || {});
+  if(newName === (current.manager || '')){ toast('לא בוצע שינוי בשם'); return; }
+  if(!newName && !confirm('להשאיר את הסניף "' + (current.name || '') + '" בלי שם מנהל? (יוצג שם הסניף במקום)')) return;
+
+  if(btn){ btn.disabled = true; btn.textContent = 'שומר…'; }
+  const now = new Date();
+  const timeStr = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+  const ref = db.collection('config').doc('branchDirectory');
+
+  db.runTransaction(function(tx){
+    return tx.get(ref).then(function(doc){
+      if(!doc.exists) throw new Error('branchDirectory-missing');
+      const list = ((doc.data() || {}).list || []).slice();
+      const i = list.findIndex(function(b){ return b && b.email === email; });
+      if(i === -1) throw new Error('branch-not-found');
+      const oldName = list[i].manager || '';
+      list[i] = Object.assign({}, list[i], {
+        manager: newName,
+        previousManager: oldName,
+        managerUpdatedDate: todayHeb(),
+        managerUpdatedTime: timeStr,
+        managerUpdatedBy: realLoggedInEmail()
+      });
+      tx.update(ref, {
+        list: list,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        updatedBy: realLoggedInEmail()
+      });
+      return { list: list, oldName: oldName, branchName: list[i].name || '' };
+    });
+  }).then(function(res){
+    BRANCH_DIRECTORY = res.list;
+    branchDirectoryPromise = Promise.resolve(BRANCH_DIRECTORY);
+    toast(`השם בסניף ${res.branchName} עודכן: ${newName || '(ללא שם)'} ✓`);
+    renderContent();
+  }).catch(function(err){
+    console.error('עדכון שם מנהל סניף נכשל:', err);
+    if(btn){ btn.disabled = false; btn.textContent = 'שמירה'; }
+    if(err && err.message === 'branch-not-found') toast('הסניף לא נמצא ברשימה העדכנית — רעננו את הדף ונסו שוב');
+    else if(err && err.code === 'permission-denied') toast('השמירה נכשלה — חסר חוק כתיבה ל-config/branchDirectory ב-firestore.rules');
+    else toast('השמירה נכשלה — נסו שוב');
   });
 }
 
@@ -364,6 +525,11 @@ function ensurePermissionsStyles(){
     .perm-toggle input:focus-visible + .perm-switch{outline:2px solid #4a3aa7;outline-offset:2px;}
     .perm-remove{background:none;border:none;color:var(--critical);font-size:12.5px;cursor:pointer;padding:4px 6px;}
     .perm-add{display:flex;gap:8px;flex-wrap:wrap;}
+    .perm-subtabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px;}
+    .bm-edit{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+    .bm-edit input{width:200px;max-width:100%;padding:8px 12px;border:1px solid var(--gridline);border-radius:var(--radius-sm);font-size:14px;background:var(--surface-1, #fff);color:var(--text-primary);font-family:inherit;}
+    .bm-edit .btn-primary:disabled{opacity:.6;cursor:default;}
+    .bm-updated{font-size:11.5px;color:var(--muted);margin-top:3px;}
     .perm-add input{flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--gridline);border-radius:var(--radius-sm);font-size:14px;background:var(--surface-1, #fff);color:var(--text-primary);}
 
     .phone-preview-overlay{position:fixed;inset:0;background:rgba(20,18,30,.72);z-index:10000;display:flex;align-items:center;justify-content:center;}
