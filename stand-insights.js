@@ -1,12 +1,13 @@
 /* ============================================================
    stand-insights.js — "הבמות שלי" (ינואר 2027)
    ------------------------------------------------------------
-   מה הסניף רואה: אילו מוצרים בבמות 1+2 חלשים או חזקים אצלו, מה אפשר
-   לשנות, ואם שינוי שעשה עזר. הסניף לא מחליף מוצר במוצר שמחוץ לרשימה.
+   מה הסניף רואה: מצב הבמות במבט, מה לטפל בו, למה (לפי המכר היומי),
+   מה לעשות, ואם שינוי שעשה עזר. הסניף לא מחליף מוצר במוצר שמחוץ לרשימה.
 
    מאיפה הנתונים:
    - standInsights/current            מצב החודש (נכתב ע"י promo_sales_auto.py)
    - standInsights/{חודש}__{סניף}     הנתונים של סניף אחד (נכתב ע"י הסקריפט)
+   - standInsights/{חודש}__all      כמה מכר כל סניף מכל מוצר במה (מי מכר יותר)
    - standInsights/settings           {open} — האם המסך פתוח לסניפים
    - standChanges                     שינויים שהסניף סימן + סימוני במות רבעון
 
@@ -23,7 +24,7 @@ const SI_CACHE_MS = 10 * 60 * 1000;
 
 const SI_KINDS = [
   {id:'move', label:'הזזתי למקום אחר בסניף', done:'הוזז למקום אחר בסניף'},
-  {id:'more', label:'הגדלתי את הכמות על הבמה', done:'הוגדלה הכמות על הבמה'},
+  {id:'more', label:'מילאתי או הגדלתי את הכמות על הבמה', done:'מולאה או הוגדלה הכמות'},
   {id:'less', label:'הקטנתי את הכמות על הבמה', done:'הוקטנה הכמות על הבמה'},
   {id:'swap', label:'החלפתי עם מוצר אחר מהרשימה', done:'הוחלף עם'}
 ];
@@ -43,7 +44,8 @@ let siOpen = (function(){ try { return localStorage.getItem(SI_OPEN_KEY) === '1'
 let si = {
   tab:'main', code:null, pick:null, more:{},
   key:null, loadedAt:0, loading:false, error:null, req:0,
-  current:null, month:null, doc:null, changes:[], oldDocs:{}, monthChanges:null,
+  current:null, month:null, doc:null, all:null, changes:[], oldDocs:{}, monthChanges:null,
+  photos:{}, photosFor:null,
   form:{kind:null, withCode:'', date:''}, saving:false
 };
 
@@ -113,7 +115,7 @@ function siEnsureLoaded(){
   const key = (session.branchInfo ? session.branchInfo.name : 'office:' + (si.pick||'')) + '|' + currentUserEmail;
   if(si.loading && si.key === key) return;
   if(si.key === key && Date.now() - si.loadedAt < SI_CACHE_MS) return;
-  if(si.key !== key){ si.doc = null; si.changes = []; si.code = null; si.oldDocs = {}; }
+  if(si.key !== key){ si.doc = null; si.all = null; si.changes = []; si.code = null; si.oldDocs = {}; }
   si.key = key; si.loading = true; si.error = null;
   const req = ++si.req;
   const stale = function(){ return req !== si.req; };
@@ -129,11 +131,13 @@ function siEnsureLoaded(){
     return Promise.all([
       si.month && name ? col.doc(si.month + '__' + siSafe(name)).get() : null,
       pickedEmail ? db.collection('standChanges').where('branchEmail','==',pickedEmail).get() : null,
-      !session.branchInfo && si.month ? db.collection('standChanges').where('month','==',si.month).get() : null
+      !session.branchInfo && si.month ? db.collection('standChanges').where('month','==',si.month).get() : null,
+      si.month ? col.doc(si.month + '__all').get() : null
     ]);
   }).then(function(r){
     if(!r || stale()) return null;
     si.doc = r[0] && r[0].exists ? r[0].data() : null;
+    si.all = r[3] && r[3].exists ? r[3].data() : null;
     si.changes = [];
     if(r[1]) r[1].forEach(function(d){ si.changes.push(Object.assign({id:d.id}, d.data())); });
     si.monthChanges = null;
@@ -149,7 +153,7 @@ function siEnsureLoaded(){
     return col.doc(prev + '__' + siSafe(name)).get().then(function(d){ if(!stale() && d.exists) si.oldDocs[prev] = d.data(); });
   }).then(function(){
     if(stale()) return;
-    si.loading = false; si.loadedAt = Date.now(); siRender();
+    si.loading = false; si.loadedAt = Date.now(); siRender(); siLoadPhotos();
   }).catch(function(err){
     if(stale()) return;
     console.error('stand-insights:', err);
@@ -223,74 +227,103 @@ function siPending(code){
 }
 
 /* ---------- טקסטים ---------- */
-function siAboveText(it){
-  const half = si.doc.branches / 2;
-  if(it.status === 'none') return 'לא נמכר החודש. לבדוק אם הוא על הבמה ויש מלאי';
-  if(it.status === 'stopped') return 'לא נמכר מאז ' + siDate(it.lastSale) + '. קודם לבדוק מלאי';
-  /* סניף גדול יכול להיות חלש גם כשרוב הרשת מכרה פחות ממנו, ולהפך. שם ההשוואה לכל הרשת מטעה */
-  if(it.status === 'weak' && it.above < half && it.peers > it.sold) return `מכרתם ${it.sold}. סניפים דומים מכרו ${it.peers}`;
-  if(it.status === 'strong' && it.above > 20 && it.peers < it.sold) return `מכרתם ${it.sold}. סניפים דומים מכרו ${it.peers}`;
-  if(it.above === 0) return `מכרתם ${it.sold}. אף סניף לא מכר יותר`;
-  if(it.above === 1) return `מכרתם ${it.sold}. רק סניף אחד מכר יותר`;
-  return `מכרתם ${it.sold}. ${it.status === 'strong' && it.above <= 10 ? 'רק ' : ''}${it.above} סניפים מכרו יותר`;
-}
 function siKindText(c, code){
   const k = SI_KINDS.find(function(x){ return x.id === c.kind; });
   if(c.kind === 'swap') return 'הוחלף עם ' + (c.code === code ? c.withTitle : c.title);
   return k ? k.done : c.kind;
 }
+/* להדגשה בטבלת "כל הבמות" */
 function siIsWeak(i){ return i.status === 'weak' || i.status === 'stopped' || i.status === 'none'; }
-function siSuggestion(){
-  const stand = siStandNow();
-  const free = si.doc.items.filter(function(i){ return !siPending(i.code); });
-  const weak = free.filter(function(i){ return i.status === 'weak'; }).sort(function(a,b){ return a.score - b.score; });
-  const strong = free.filter(function(i){ return i.status === 'strong'; }).sort(function(a,b){ return b.score - a.score; });
-  const w1 = weak.find(function(i){ return stand[i.code] === 1; }), s2 = strong.find(function(i){ return stand[i.code] === 2; });
-  if(w1 && s2) return `${w1.title} עומד בבמה 1 ו${s2.title} בבמה 2. נסו להחליף ביניהם.`;
-  for(const w of weak){
-    const s = strong.find(function(x){ return stand[x.code] === stand[w.code]; });
-    if(s) return `${s.title} ו${w.title} עומדים שניהם בבמה ${stand[w.code]}. נסו לתת יותר מקום לראשון ופחות לשני.`;
-  }
-  return null;
-}
-
 /* ---------- מסכים ---------- */
 function siInjectStyleOnce(){
   if(document.getElementById('si-style')) return;
   const s = document.createElement('style');
   s.id = 'si-style';
   s.textContent = `
-    .si{max-width:640px;font-size:17px;line-height:1.45;color:var(--text-primary);}
-    .si h1{margin:0;font-size:24px;font-weight:700;}
-    .si h2{margin:24px 0 0;padding-bottom:6px;border-bottom:1px solid var(--muted);font-size:17px;font-weight:700;}
+    .si{--si-warm:#a94a22;--si-leaf:#457a1f;--si-line:rgba(20,24,16,.11);max-width:640px;font-size:16px;font-weight:400;line-height:1.5;color:var(--text-primary);}
+    html[data-theme="dark"] .si{--si-warm:#f0a27f;--si-leaf:#9ccc6d;--si-line:rgba(255,255,255,.14);}
     .si p{margin:0;}
+    .si h1{margin:0;font-size:30px;font-weight:300;line-height:1.2;}
+    .si h2{margin:38px 0 4px;font-size:20px;font-weight:400;}
     .si .si-sub{color:var(--text-secondary);}
-    .si-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--gridline);margin-bottom:18px;}
-    .si-tabs button{min-height:46px;padding:0 2px;border:0;border-bottom:3px solid transparent;background:none;color:inherit;font:inherit;font-size:16px;cursor:pointer;}
-    .si-tabs button[aria-current]{border-bottom-color:var(--brand-primary);font-weight:700;}
-    .si-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:11px 0;border:0;border-bottom:1px solid var(--gridline);background:none;color:inherit;font:inherit;text-align:right;}
-    button.si-row{cursor:pointer;}
-    .si-row b{display:block;font-weight:700;}
-    .si-row .si-line{display:block;font-size:16px;color:var(--text-secondary);}
-    .si-row svg{flex-shrink:0;color:var(--muted);}
-    .si-box{margin-top:22px;padding:12px 14px;border:1px solid var(--brand-primary);border-radius:6px;}
-    .si-more{min-height:44px;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:16px;text-decoration:underline;cursor:pointer;}
-    .si-table{width:100%;border-collapse:collapse;margin-top:14px;}
-    .si-table th,.si-table td{padding:10px 0 10px 8px;border-bottom:1px solid var(--gridline);text-align:right;font-weight:400;}
-    .si-table thead th{border-bottom-color:var(--muted);font-weight:700;}
+    .si-tabs{display:flex;justify-content:space-between;margin-bottom:26px;border-bottom:1px solid var(--si-line);}
+    .si-tabs button{min-height:46px;margin-bottom:-1px;padding:0 4px;border:0;border-bottom:2px solid transparent;background:none;color:var(--text-secondary);font:inherit;cursor:pointer;}
+    .si-tabs button[aria-current]{border-bottom-color:var(--si-leaf);color:var(--text-primary);font-weight:500;}
+
+    /* הבמות: המוצרים עומדים על מדף */
+    .si-shelf{margin-top:22px;padding:14px 10px 16px;border-radius:14px;background:var(--surface-1);}
+    html:not([data-theme="dark"]) .si-shelf{background:#fff;}
+    .si-shelf+.si-shelf{margin-top:12px;}
+    .si-shelf>p{padding:0 6px;font-size:15px;color:var(--text-secondary);}
+    .si-map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:16px;margin-top:6px;}
+    .si-tile{display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:center;cursor:pointer;}
+    .si-stood{display:flex;align-items:flex-end;justify-content:center;height:82px;padding:0 6px;border-bottom:4px solid #dfd8cb;}
+    html[data-theme="dark"] .si-stood{border-bottom-color:#4a4438;}
+    .si-stood img{max-width:100%;max-height:78px;object-fit:contain;}
+    .si-tile>b{padding:7px 4px 0;font-size:13.5px;font-weight:400;line-height:1.25;overflow-wrap:anywhere;}
+    .si-tile>span{font-size:13px;font-weight:500;line-height:1.4;}
+    .si-bad>span{color:var(--si-warm);} .si-good>span{color:var(--si-leaf);}
+    html[data-theme="dark"] .si img{border-radius:6px;background:#fff;}
+
+    /* לטפל עכשיו */
+    .si-item{display:grid;grid-template-columns:92px minmax(0,1fr);column-gap:18px;padding:22px 0;border-bottom:1px solid var(--si-line);}
+    .si-pic{display:flex;align-items:center;justify-content:center;width:92px;height:112px;border-radius:12px;background:#fff;}
+    .si-pic img{max-width:80px;max-height:100px;object-fit:contain;}
+    .si-nopic{display:flex;align-items:center;justify-content:center;width:64px;height:72px;padding:4px;border-radius:6px;background:#f3f0e8;color:#5d574b;font-size:12px;line-height:1.25;text-align:center;overflow:hidden;box-sizing:border-box;}
+    .si-row .si-nopic{width:46px;height:54px;font-size:9.5px;padding:2px;}
+    .si-item .si-name{font-size:15px;color:var(--text-secondary);line-height:1.35;}
+    .si-item h3{margin:2px 0 6px;font-size:21px;font-weight:500;line-height:1.25;color:var(--si-warm);}
+    .si-item .si-todo{margin-top:8px;font-weight:500;}
+    .si-item .si-who{margin-top:8px;font-size:15px;color:var(--text-secondary);}
+    .si-dots{display:flex;align-items:center;gap:6px;margin:10px 0 2px;}
+    .si-dots i{width:9px;height:9px;border-radius:50%;background:var(--si-leaf);}
+    .si-dots i.off{background:none;box-shadow:inset 0 0 0 1.5px var(--si-warm);}
+    .si-act{min-height:42px;margin-top:12px;padding:0 20px;border:1px solid var(--si-leaf);border-radius:21px;background:none;color:inherit;font:inherit;font-weight:500;cursor:pointer;}
+    .si-act:hover{background:rgba(69,122,31,.08);}
+
+    .si-row{display:flex;align-items:center;gap:14px;width:100%;min-height:48px;padding:12px 0;border:0;border-bottom:1px solid var(--si-line);background:none;color:inherit;font:inherit;text-align:right;cursor:pointer;}
+    .si-row>span:not(.si-pic){flex:1;min-width:0;}
+    .si-row b{display:block;font-weight:500;}
+    .si-row .si-line{display:block;font-size:15px;color:var(--text-secondary);}
+    .si-row .si-pic{width:52px;height:60px;border-radius:9px;flex-shrink:0;} .si-row .si-pic img{max-width:44px;max-height:52px;}
+    .si-row>svg{flex-shrink:0;color:var(--muted);}
+
+    /* דף מוצר */
+    .si-top{display:flex;align-items:center;gap:18px;margin-top:4px;}
+    .si-top h1{font-size:25px;font-weight:400;}
+    .si-lead{margin-top:20px !important;font-size:22px;font-weight:500;line-height:1.3;color:var(--si-warm);}
+    .si-lead.si-ok{color:var(--si-leaf);}
+    .si-days{margin:22px 0 10px;}
+    .si-plot{position:relative;display:flex;align-items:flex-end;height:64px;border-bottom:1px solid var(--si-line);}
+    .si-plot i{flex:1;display:flex;align-items:flex-end;justify-content:center;height:100%;}
+    .si-plot i b{width:5px;min-height:5px;border-radius:3px 3px 0 0;background:var(--si-leaf);}
+    .si-plot em{position:absolute;inset-inline:0;border-top:1px dashed var(--muted);pointer-events:none;}
+    .si-axis{display:flex;justify-content:space-between;gap:8px;padding-top:5px;font-size:13px;color:var(--text-secondary);}
+    .si-people{margin:6px 0 0;padding:0;list-style:none;}
+    .si-people li{display:flex;align-items:baseline;gap:8px;padding:9px 0;border-bottom:1px solid var(--si-line);}
+    .si-people small{font-size:13px;color:var(--text-secondary);}
+    .si-people span{margin-inline-start:auto;font-variant-numeric:tabular-nums;}
+    .si-people .si-us{font-weight:500;color:var(--si-leaf);}
+    .si-det{margin-top:26px;} .si-det summary{min-height:44px;cursor:pointer;color:var(--text-secondary);}
+
+    .si-more{min-height:44px;padding:0;border:0;background:none;color:var(--text-secondary);font:inherit;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px;cursor:pointer;}
+    .si-table{width:100%;border-collapse:collapse;margin-top:18px;}
+    .si-table th,.si-table td{padding:11px 0 11px 8px;border-bottom:1px solid var(--si-line);text-align:right;font-weight:400;}
+    .si-table thead th{font-size:15px;color:var(--text-secondary);}
+    .si-table .si-more{min-height:0;color:inherit;text-align:right;text-decoration:none;}
     .si-table td{width:64px;} .si-table td:last-child{width:104px;}
-    .si-table tr.si-w th,.si-table tr.si-w td{font-weight:700;}
-    .si-opt{display:flex;align-items:center;gap:12px;min-height:48px;border-bottom:1px solid var(--gridline);cursor:pointer;}
+    .si-table tr.si-w th,.si-table tr.si-w td{font-weight:500;color:var(--si-warm);}
+    .si-opt{display:flex;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--si-line);cursor:pointer;}
     .si-opt input{width:20px;height:20px;margin:0;flex-shrink:0;accent-color:var(--brand-primary);}
-    .si-field{display:flex;flex-direction:column;gap:6px;margin-top:14px;font-weight:700;}
-    .si-field select,.si-field input,.si-office select{width:100%;min-height:46px;padding:0 10px;border:1px solid var(--muted);border-radius:6px;background:var(--surface-1);color:inherit;font:inherit;font-weight:400;box-sizing:border-box;}
-    .si-save{width:100%;min-height:48px;margin-top:18px;border:0;border-radius:6px;background:#375f18;color:#fff;font:inherit;font-weight:700;cursor:pointer;}
-    .si-save:disabled{opacity:.45;cursor:default;}
-    .si-kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--gridline);}
-    .si-kv span:last-child{font-weight:700;text-align:left;}
-    .si-office{margin-bottom:20px;padding:12px 14px;border:1px solid var(--gridline);border-radius:6px;font-size:15px;}
+    .si-field{display:flex;flex-direction:column;gap:6px;margin-top:18px;color:var(--text-secondary);}
+    .si-field select,.si-field input,.si-office select{width:100%;min-height:46px;padding:0 12px;border:1px solid var(--si-line);border-radius:10px;background:var(--surface-1);color:var(--text-primary);font:inherit;box-sizing:border-box;}
+    .si-save{width:100%;min-height:50px;margin-top:20px;border:0;border-radius:25px;background:#457a1f;color:#fff;font:inherit;font-weight:500;cursor:pointer;}
+    .si-save:disabled{opacity:.4;cursor:default;}
+    .si-kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--si-line);}
+    .si-kv span:first-child{color:var(--text-secondary);} .si-kv span:last-child{text-align:left;}
+    .si-office{margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid var(--si-line);font-size:15px;color:var(--text-secondary);}
     .si-office label{display:block;margin-top:8px;}
-    .si :focus-visible{outline:2px solid var(--brand-primary);outline-offset:2px;}
+    .si :focus-visible{outline:2px solid var(--si-leaf);outline-offset:2px;}
   `;
   document.head.appendChild(s);
 }
@@ -303,7 +336,7 @@ function viewStandInsights(){
   const office = session.branchInfo ? '' : siOfficeHtml();
   const it = si.code ? siItem(si.code) : null;
   if(it) return `<div class="si">${office}${siProductHtml(it)}</div>`;
-  const tabs = [['main','מה לשנות'],['changes','שינויים'],['all','כל הבמות'],['quarter','הרבעון']];
+  const tabs = [['main','מה לעשות'],['changes','שינויים'],['all','כל הבמות'],['quarter','הרבעון']];
   const body = {main:siMainHtml, changes:siChangesHtml, all:siAllHtml, quarter:siQuarterHtml}[si.tab]();
   return `<div class="si">${office}
     <nav class="si-tabs" aria-label="הבמות שלי">${tabs.map(function(t){
@@ -311,7 +344,7 @@ function viewStandInsights(){
     ${body}</div>`;
 }
 function siGo(tab){ si.tab = tab; si.code = null; renderContent(); window.scrollTo(0,0); }
-function siOpenItem(code){ si.code = code; si.form = {kind:null, withCode:'', date:siToday()}; renderContent(); window.scrollTo(0,0); }
+function siOpenItem(code){ si.code = code; si.more.who = false; si.form = {kind:null, withCode:'', date:siToday()}; renderContent(); window.scrollTo(0,0); }
 function siCloseItem(){ si.code = null; renderContent(); window.scrollTo(0,0); }
 function siShowMore(k){ si.more[k] = true; renderContent(); }
 
@@ -331,35 +364,246 @@ function siBlocked(title){
   return siHead(title, esc(siBranchName() || '')) + `<p style="margin-top:18px">${msg}</p>`;
 }
 
+/* ---------- למה, ומה עושים ----------
+   הסיבה נקראת מהמכר היומי: ימים רצופים בלי מכר = כנראה לא היה על הבמה;
+   נמכר כל יום אבל מעט = על הבמה ולא שמים לב אליו. אין לנו נתוני מלאי, לכן "כנראה". */
+const SI_GAP_DAYS = 3;       /* ימי מסחר רצופים בלי מכר, לפני שמתריעים */
+const SI_GAP_DUE = 5;        /* ...שבהם היו אמורים להימכר לפחות כך, לפי הקצב של הסניף */
+function siSum(a, from, to){ let s = 0; for(let i = from; i < to; i++) s += a[i]; return s; }
+function siGaps(it, doc){
+  const n = it.d.length, out = [];
+  let i = 0;
+  while(i < n){
+    if(it.d[i] > 0){ i++; continue; }
+    let j = i;
+    while(j < n && it.d[j] <= 0) j++;
+    const days = siSum(doc.trading, i, j);
+    const rest = siSum(it.chain, 0, i) + siSum(it.chain, j, n);
+    const due = rest > 0 ? it.sold / rest * siSum(it.chain, i, j) : 0;
+    if(days >= SI_GAP_DAYS && due >= SI_GAP_DUE){
+      /* הקצוות מוצגים כימי מסחר, בלי שבת */
+      let a = i, b = j - 1;
+      while(a < b && !doc.trading[a]) a++;
+      while(b > a && !doc.trading[b]) b--;
+      out.push({from:a, to:b, next:j, days:days, open:j === n});
+    }
+    i = j;
+  }
+  return out;
+}
+/* האינדקס שממנו יש k ימי מסחר עד הסוף (לפני end) */
+function siBack(doc, end, k){ let i = end; while(i > 0 && k > 0){ i--; if(doc.trading[i]) k--; } return k ? -1 : i; }
+function siPer(n){ return n >= 3 ? 'כ-' + Math.round(n) : n >= 1 ? 'כ-' + (Math.round(n * 2) / 2) : 'פחות מ-1'; }
+
+/* -> {type, act:true=צריך טיפול, why, todo} */
+function siWhy(it, doc){
+  const n = it.d.length, day = function(i){ return siDate(doc.days[i]); };
+  const td = siSum(doc.trading, 0, n), gaps = siGaps(it, doc), last = gaps[gaps.length-1];
+  const peers = it.peers, expDay = it.share ? it.share * siSum(it.chain, 0, n) / td : null;
+  if(it.status === 'none')
+    return {type:'never', act:true, why:`לא נמכר החודש בכלל${peers ? `. סניפים דומים מכרו ${peers}` : ''}`, todo:'לבדוק שהוא הגיע לסניף ועומד על הבמה'};
+  if(last && last.open){
+    const before = it.sold / Math.max(1, siSum(doc.trading, 0, last.from));
+    return {type:'gone', act:true, why:`לא נמכר מאז ${siDate(it.lastSale)}. לפני כן מכרתם ${siPer(before)} ביום`, todo:'לבדוק מלאי ולהחזיר לבמה'};
+  }
+  /* שבוע אחרון מול השבוע שלפניו, ביחס למה שקרה בשאר הסניפים */
+  const b = siBack(doc, n, 6), a = b > 0 ? siBack(doc, b, 6) : -1;
+  let w = null;
+  if(a >= 0){
+    const c0 = siSum(it.chain, a, b), c1 = siSum(it.chain, b, n);
+    w = {prev:siSum(it.d, a, b), now:siSum(it.d, b, n), ratio:c0 > 0 && c1 > 0 ? c1 / c0 : 1};
+    w.exp = w.prev * w.ratio;
+  }
+  if(last && a >= 0 && last.next > a){
+    const since = siSum(doc.trading, last.next, n), got = siSum(it.d, last.next, n);
+    if(since >= 3 && got >= .8 * it.share * siSum(it.chain, last.next, n) && got / since >= 2)
+      return {type:'back', act:false, why:`לא נמכר בין ${day(last.from)} ל-${day(last.to)}. מאז שחזר, ${siPer(got/since)} ביום`, todo:'לא לתת לו להיגמר שוב'};
+  }
+  if(w && w.exp >= 12 && w.now <= .5 * w.exp && !gaps.length)
+    return {type:'down', act:true, why:`בשבוע האחרון ירד מ-${w.prev} ל-${w.now}, הרבה יותר מאשר בשאר הסניפים`, todo:'לבדוק מה השתנה: מלאי, מקום או שילוט'};
+  if(it.status === 'weak' || it.status === 'stopped'){
+    if(w && w.now >= 10 && w.now >= 1.7 * Math.max(w.exp, 3) && w.now - w.exp >= 5 && w.now >= .6 * it.share * siSum(it.chain, b, n))
+      return {type:'up', act:false, why:`משתפר: ${w.now} בשבוע האחרון, ${w.prev} בשבוע שלפניו`, todo:'להשאיר איפה שהוא'};
+    if(gaps.length){
+      const off = gaps.reduce(function(s,g){ return s + g.days; }, 0);
+      const offChain = gaps.reduce(function(s,g){ return s + siSum(it.chain, g.from, g.to + 1); }, 0);
+      const okOutside = it.sold >= .7 * it.share * (siSum(it.chain, 0, n) - offChain);
+      const g = gaps.slice().sort(function(x,y){ return y.days - x.days; })[0];
+      if(okOutside) return {type:'holes', act:true, why:`${gaps.length === 1 ? `לא נמכר בין ${day(g.from)} ל-${day(g.to)}` : `לא נמכר ב-${off} ימי מסחר החודש`}. בשאר הימים נמכר טוב, אז כנראה נגמר`, todo:'להחזיק יותר מלאי על הבמה'};
+      return {type:'holes', act:true, why:`לא נמכר בין ${day(g.from)} ל-${day(g.to)}, וגם בשאר הימים נמכר מעט`, todo:'לוודא שיש מלאי, ולהעביר למקום בולט יותר'};
+    }
+    let on = 0; it.d.forEach(function(x, i){ if(doc.trading[i] && x > 0) on++; });
+    return {type:'place', act:true, todo:'להעביר למקום בולט יותר',
+      why: on >= .65 * td ? `נמכר כמעט כל יום, אבל מעט: ${siPer(it.sold/td)} ביום. בסניף דומה ${siPer(expDay)}`
+                          : `נמכר רק ב-${on} מתוך ${td} ימי מסחר. בסניף דומה נמכרים ${siPer(expDay)} ביום`};
+  }
+  if(it.status === 'strong')
+    return {type:'strong', act:false, why:`מכרתם ${it.sold}${peers < it.sold ? `, סניפים דומים ${peers}` : ''}`, todo:'לתת לו יותר מקום'};
+  return {type:'ok', act:false, why:`מכרתם ${it.sold}${peers != null ? `, סניפים דומים ${peers}` : ''}`, todo:''};
+}
+/* מוצר חלש בבמה 1 + מוצר חזק בבמה 2 = אפשר להחליף ביניהם */
+function siSwapFor(it, stand){
+  if(stand[it.code] !== 1) return null;
+  return si.doc.items.filter(function(x){ return x.status === 'strong' && stand[x.code] === 2 && !siPending(x.code); })
+    .sort(function(a,b){ return b.score - a.score; })[0] || null;
+}
+function siTiny(t){
+  const s = String(t).split('/')[0].replace(/\s*\d+([.,]\d+)?\s*(גרם|ג'|ק"ג|מ"ל|מל|ליטר|ל'|יח')?(?=\s|$)/g, ' ').replace(/(^|\s)(אורגני|אורגנית|אורגניות|אורגניים|טהור|לל"ג|ללג)(?=\s|$)/g, ' ');
+  return s.replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ') || t;
+}
+
+/* ---------- תמונות מוצר ----------
+   מאתר nizat.com, דרך הקטלוג שכבר באפליקציה (product-catalog.js): קודם לפי הברקודים של המבצע בחוברת, ואם אין,
+   לפי שם, ורק כשכל מילות השם מופיעות במוצר. בלי תמונה מוצג שם המוצר. */
+function siLoadPhotos(){
+  if(!si.doc || typeof catEnsureLoaded !== 'function' || typeof cat === 'undefined') return;
+  const key = si.doc.asOf.slice(0,7);
+  if(si.photosFor === key) return;
+  si.photosFor = key; si.photos = {};
+  const items = si.doc.items, codes = items.map(function(i){ return i.code; }), q = [];
+  for(let i = 0; i < codes.length; i += 14){
+    const part = codes.slice(i, i + 14);
+    /* הקוד עשוי להישמר כמספר או כטקסט */
+    q.push(db.collection('purchasingPromoItems').where('code', 'in', part.concat(part.map(Number).filter(function(n){ return !isNaN(n); }))).get());
+  }
+  catEnsureLoaded();
+  const catalog = new Promise(function(done){
+    let n = 0;
+    (function wait(){ if(cat.loaded || ++n > 60) done(); else setTimeout(wait, 250); })();
+  });
+  Promise.all([Promise.all(q).catch(function(){ return []; }), catalog]).then(function(r){
+    if(si.photosFor !== key) return;
+    const byCode = {}, own = {};
+    r[0].forEach(function(snap){ snap.forEach(function(d){
+      const x = d.data(), c = String(x.code);
+      (byCode[c] = byCode[c] || []).push(d.id);
+      if(x.imageUrl && !own[c]) own[c] = x.imageUrl;
+    }); });
+    items.forEach(function(it){
+      const hit = (byCode[it.code] || []).map(function(b){ return cat.byCode[catKey(b)]; }).find(function(p){ return p && p.img; })
+        || (byCode[it.code] ? null : siCatalogByName(it.title));
+      if(hit) si.photos[it.code] = [catThumbUrl(hit), catImageUrl(hit)];
+      else if(own[it.code]) si.photos[it.code] = [own[it.code], own[it.code]];
+    });
+    siRender();
+  }).catch(function(err){ console.warn('stand-insights photos:', err); });
+}
+function siCatalogByName(title){
+  const words = catNorm(String(title).split('/')[0]).split(' ').filter(function(w){ return w.length > 1 && !/\d/.test(w) && ['גרם','קג','מל','ליטר','ללג'].indexOf(w) === -1; });
+  if(words.length < 2) return null;
+  return cat.list.find(function(p){ const h = ' ' + p.hay + ' '; return p.img && words.every(function(w){ return h.indexOf(' ' + w + ' ') !== -1; }); }) || null;
+}
+function siNoPic(name){ return `<span class="si-nopic">${esc(name)}</span>`; }
+function siImg(it){
+  const p = si.photos && si.photos[it.code];
+  return p ? `<img src="${esc(p[0])}" data-full="${esc(p[1])}" alt="" loading="lazy" data-name="${esc(siTiny(it.title))}" onerror="siImgFail(this)">` : siNoPic(siTiny(it.title));
+}
+function siImgFail(img){
+  if(img.dataset.full && img.dataset.tried !== '1' && img.dataset.full !== img.getAttribute('src')){ img.dataset.tried = '1'; img.src = img.dataset.full; return; }
+  img.outerHTML = siNoPic(img.dataset.name || '');
+}
+function siPic(it){ return `<span class="si-pic">${siImg(it)}</span>`; }
+
+/* ---------- המכר לאורך זמן ---------- */
+/* נקודה לכל יום מסחר בשבועיים האחרונים: מלאה = נמכר, ריקה = לא נמכר */
+function siDots(it, doc){
+  const idx = [];
+  for(let i = it.d.length - 1; i >= 0 && idx.length < 12; i--) if(doc.trading[i]) idx.unshift(i);
+  const on = idx.filter(function(i){ return it.d[i] > 0; }).length;
+  return `<div class="si-dots" role="img" aria-label="נמכר ב-${on} מתוך ${idx.length} ימי המסחר האחרונים">${idx.map(function(i){
+    return `<i class="${it.d[i] > 0 ? '' : 'off'}" title="${siDate(doc.days[i])}: ${it.d[i]}"></i>`; }).join('')}</div>`;
+}
+function siDaysChart(it, doc){
+  const n = it.d.length, td = siSum(doc.trading, 0, n) || 1;
+  const typical = it.share ? it.share * siSum(it.chain, 0, n) / td : 0;
+  const max = Math.max(typical * 1.25, 1, ...it.d);
+  const h = function(v){ return (Math.max(0, v) / max * 100).toFixed(1); };
+  return `<div class="si-days" role="img" aria-label="מכר יומי, הפירוט בסוף הדף">
+    <div class="si-plot">${typical ? `<em style="bottom:${h(typical)}%"></em>` : ''}${it.d.map(function(v, i){
+      return `<i title="${siDate(doc.days[i])}: ${v}">${v > 0 ? `<b style="height:${h(v)}%"></b>` : ''}</i>`; }).join('')}</div>
+    <div class="si-axis"><span>${siDate(doc.days[0])}</span><span>${typical ? 'הקו: הקצב של סניף דומה' : ''}</span><span>${siDate(doc.days[n-1])}</span></div></div>`;
+}
+/* הסניפים שמכרו יותר, מהגבוה לנמוך. like = סניף דומה בהיקף המכר במבצעים */
+function siMoreThan(it){
+  const a = si.all, row = a && a.sold && a.sold[it.code];
+  if(!row) return [];
+  const peers = si.doc.peerNames || [];
+  return a.names.map(function(n, i){ return {name:n, sold:row[i], like:peers.indexOf(n) !== -1}; })
+    .filter(function(x){ return x.sold > it.sold && x.name !== si.doc.branch; })
+    .sort(function(x,y){ return y.sold - x.sold || x.name.localeCompare(y.name, 'he'); });
+}
+function siMoreLine(it){
+  const list = siMoreThan(it), like = list.filter(function(x){ return x.like; });
+  const use = (like.length ? like : list).slice(0, 3);
+  return `<p class="si-who">מכרתם ${it.sold}.${use.length ? ` ${like.length ? 'סניפים דומים שמכרו יותר' : 'מכרו יותר'}: ${use.map(function(x){ return `${esc(x.name)} ${x.sold}`; }).join(', ')}.` : ''}</p>`;
+}
+function siMoreTable(it){
+  if(!si.all || !si.all.sold || !si.all.sold[it.code]) return '';
+  const list = siMoreThan(it);
+  if(!list.length) return '<h2>מי מכר יותר</h2><p class="si-sub">אף סניף לא מכר יותר מכם.</p>';
+  const show = si.more.who ? list : list.slice(0, 8), rest = list.length - show.length;
+  return `<h2>${list.length === 1 ? 'סניף אחד מכר יותר' : list.length + ' סניפים מכרו יותר'}</h2>
+    <ul class="si-people">${show.map(function(x){ return `<li>${esc(x.name)}${x.like ? '<small>דומה לכם</small>' : ''}<span>${x.sold}</span></li>`; }).join('')}
+    <li class="si-us">אתם<span>${it.sold}</span></li></ul>
+    ${rest ? `<button type="button" class="si-more" onclick="siShowMore('who')">עוד ${rest} סניפים</button>` : ''}`;
+}
+/* המשפט הקצר שמופיע בגדול */
+const SI_LEAD = {gone:'כנראה לא על הבמה', never:'עוד לא נמכר החודש', holes:'היו ימים שלא נמכר', place:'כנראה לא שמים לב אליו', down:'נחלש השבוע',
+                 up:'מתחזק', back:'חזר להימכר', strong:'חזק אצלכם', ok:'בסדר'};
+
 function siMainHtml(){
-  const blocked = siBlocked('מה לשנות בבמות');
+  const blocked = siBlocked('מה לעשות בבמות');
   if(blocked) return blocked;
-  const d = si.doc, head = siHead('מה לשנות בבמות', `${esc(d.branch)}, ${siDate(d.asOf)}`);
+  const d = si.doc, head = siHead('מה לעשות בבמות', `${esc(d.branch)}, נכון ל-${siDate(d.asOf)}`);
   if(d.state === 'collecting'){
     return head + `<p style="margin-top:18px">תחילת חודש, עוד אין מספיק ימים להשוות. ההמלצות יעלו אחרי ${(si.current && si.current.minTradingDays) || 5} ימי מסחר. עד עכשיו עברו ${d.tradingDays}.</p>`;
   }
-  const lost = function(i){ return (i.peers||0) - i.sold; };
-  const weak = d.items.filter(siIsWeak).sort(function(a,b){ return lost(b) - lost(a); });
-  const strong = d.items.filter(function(i){ return i.status === 'strong'; }).sort(function(a,b){ return b.score - a.score; });
-  const ok = d.items.filter(function(i){ return i.status === 'ok'; });
-  const list = function(key, title, arr){
-    if(!arr.length) return '';
-    const show = si.more[key] ? arr : arr.slice(0, SI_FIRST_ITEMS), rest = arr.length - show.length;
-    return `<h2>${title}</h2>${show.map(siRowHtml).join('')}${rest ? `<button type="button" class="si-more" onclick="siShowMore('${key}')">עוד ${rest}</button>` : ''}`;
-  };
-  const tip = siSuggestion();
-  return head
-    + list('weak', 'חלשים אצלכם', weak)
-    + list('strong', 'חזקים אצלכם, אפשר לתת להם יותר מקום', strong)
-    + (tip ? `<div class="si-box"><b>אפשרות אחת</b><p>${esc(tip)}</p></div>` : '')
-    + (!weak.length && !strong.length ? '<p style="margin-top:18px">אין מוצר שבולט לטובה או לרעה. אין צורך לשנות.</p>'
-       : ok.length ? `<h2>השאר בסדר</h2><p class="si-sub" style="padding-top:11px;font-size:16px">${ok.map(function(i){ return esc(i.title); }).join(', ')}</p>` : '');
+  const stand = siStandNow();
+  const all = d.items.map(function(it){ return {it:it, w:siWhy(it, d), p:siPending(it.code)}; });
+  const lost = function(x){ return (x.it.peers || 0) - x.it.sold; };
+  const act = all.filter(function(x){ return x.w.act && !x.p; }).sort(function(a,b){ return lost(b) - lost(a); });
+  const wait = all.filter(function(x){ return x.p; });
+  const good = all.filter(function(x){ return !x.p && (x.w.type === 'back' || x.w.type === 'up' || x.w.type === 'strong'); })
+    .sort(function(a,b){ return (a.w.type === 'strong') - (b.w.type === 'strong') || b.it.sold - a.it.sold; });
+  const show = si.more.act ? act : act.slice(0, SI_FIRST_ITEMS), rest = act.length - show.length;
+  const showGood = si.more.good ? good : good.slice(0, SI_FIRST_ITEMS), restGood = good.length - showGood.length;
+  return head + siMapHtml(all, stand)
+    + (act.length ? `<h2>לטפל עכשיו</h2><p class="si-sub" style="font-size:14px">כל נקודה היא יום מסחר. נקודה ריקה: לא נמכר.</p>${show.map(function(x){ return siCardHtml(x, stand); }).join('')}` : '<h2>אין מה לטפל כרגע</h2>')
+    + (rest ? `<button type="button" class="si-more" onclick="siShowMore('act')">עוד ${rest}</button>` : '')
+    + (wait.length ? `<h2>שיניתם, מחכים לתוצאה</h2>${wait.map(function(x){ return siRowHtml(x.it, siKindText(x.p.change, x.it.code) + ' ב-' + siDate(x.p.change.date) + '. ' + siWaitText(x.p.days), ''); }).join('')}` : '')
+    + (good.length ? `<h2>הולך טוב אצלכם</h2>${showGood.map(function(x){ return siRowHtml(x.it, x.w.why, x.w.todo); }).join('')}` : '')
+    + (restGood ? `<button type="button" class="si-more" onclick="siShowMore('good')">עוד ${restGood}</button>` : '');
 }
-function siRowHtml(it){
-  const p = siPending(it.code);
-  return `<button type="button" class="si-row" onclick="siOpenItem('${esc(it.code)}')"><span><b>${esc(it.title)}</b>
-    <span class="si-line">${esc(siAboveText(it))}</span>
-    ${p ? `<span class="si-line">שיניתם ב-${siDate(p.change.date)}. ${siWaitText(p.days)}</span>` : ''}</span>${SI_ARROW}</button>`;
+function siMapHtml(all, stand){
+  const tile = function(x){
+    const c = x.w.act && !x.p ? 'bad' : ['strong','back','up'].indexOf(x.w.type) !== -1 ? 'good' : 'ok';
+    const t = x.p ? 'שיניתם' : {bad:'לטפל', good:{strong:'חזק', back:'חזר', up:'מתחזק'}[x.w.type], ok:''}[c];
+    return `<button type="button" class="si-tile si-${c}" onclick="siOpenItem('${esc(x.it.code)}')"><span class="si-stood">${siImg(x.it)}</span><b>${esc(siTiny(x.it.title))}</b><span>${t}</span></button>`;
+  };
+  const rank = function(x){ return x.w.act ? 0 : x.w.type === 'ok' ? 2 : 1; };
+  return [1,2].map(function(n){
+    const list = all.filter(function(x){ return stand[x.it.code] === n; }).sort(function(a,b){ return rank(a) - rank(b); });
+    if(!list.length) return '';
+    let empty = ''; for(let i = list.length; i % 4; i++) empty += '<span class="si-tile" aria-hidden="true"><span class="si-stood"></span></span>';
+    return `<section class="si-shelf"><p>במה ${n}</p><div class="si-map">${list.map(tile).join('')}${empty}</div></section>`;
+  }).join('');
+}
+function siTodoText(w, sw){ return `${esc(w.todo)}${sw ? `, או להחליף עם ${esc(siTiny(sw.title))} מבמה 2 שחזק אצלכם` : ''}.`; }
+function siCardHtml(x, stand){
+  const it = x.it, sw = x.w.type === 'place' ? siSwapFor(it, stand) : null;
+  return `<article class="si-item">${siPic(it)}<div>
+    <p class="si-name">${esc(it.title)}</p>
+    <h3>${SI_LEAD[x.w.type]}</h3>
+    <p>${esc(x.w.why)}.</p>
+    ${siDots(it, si.doc)}
+    <p class="si-todo">${siTodoText(x.w, sw)}</p>
+    ${siMoreLine(it)}
+    <button type="button" class="si-act" onclick="siOpenItem('${esc(it.code)}')">${siBranchEmail() ? 'סימון מה עשיתי' : 'פרטים'}</button>
+  </div></article>`;
+}
+function siRowHtml(it, line, todo){
+  return `<button type="button" class="si-row" onclick="siOpenItem('${esc(it.code)}')">${siPic(it)}<span><b>${esc(siTiny(it.title))}</b>
+    <span class="si-line">${esc(line)}.${todo ? ' ' + esc(todo) + '.' : ''}</span></span>${SI_ARROW}</button>`;
 }
 function siWaitText(days){ return days ? `עברו ${days} מתוך ${SI_MIN_AFTER_DAYS} ימי מסחר` : `תוצאה אחרי ${SI_MIN_AFTER_DAYS} ימי מסחר`; }
 
@@ -369,21 +613,26 @@ function siProductHtml(it){
   const isPlain = /מחיר נקוב/.test(it.template);
   const sub = (isPlain && it.price ? it.price.toFixed(2) + ' ₪, ' : '') + 'במה עדיפות ' + stand;
   const canMark = !!siBranchEmail() && si.current && si.month === si.current.month;
-  const p = siPending(it.code);
+  const p = siPending(it.code), w = si.doc.state === 'ok' ? siWhy(it, si.doc) : null, sw = w && w.type === 'place' ? siSwapFor(it, siStandNow()) : null;
   const ready = f.kind && f.date && (f.kind !== 'swap' || f.withCode) && !si.saving;
   return `<button type="button" class="si-more" onclick="siCloseItem()">חזרה</button>
-    ${siHead(esc(it.title), sub)}
-    <p style="margin-top:14px">${esc(siAboveText(it))}.${it.tip && siIsWeak(it) ? `<br>${esc(it.tip.branch)} מכרו ${it.tip.sold}. שווה לשאול אותם איך הוא עומד אצלם.` : ''}
-    ${p ? `<br>שיניתם ב-${siDate(p.change.date)}: ${esc(siKindText(p.change, it.code))}. ${siWaitText(p.days)}.` : ''}</p>
+    <div class="si-top">${siPic(it)}<div>${siHead(esc(it.title), sub)}</div></div>
+    ${w && w.type !== 'ok' ? `<p class="si-lead ${w.act ? '' : 'si-ok'}">${SI_LEAD[w.type]}</p>` : ''}
+    ${w ? `<p style="margin-top:6px">${esc(w.why)}.</p>` : ''}
+    ${w && w.todo ? `<p style="margin-top:8px;font-weight:500">${siTodoText(w, sw)}</p>` : ''}
+    ${siDaysChart(it, si.doc)}
+    ${p ? `<p style="margin-top:10px">שיניתם ב-${siDate(p.change.date)}: ${esc(siKindText(p.change, it.code))}. ${siWaitText(p.days)}.</p>` : ''}
     ${canMark ? `
-    <fieldset style="margin:22px 0 0;padding:0;border:0"><legend style="padding:0 0 6px;font-weight:700">מה שיניתם?</legend>
+    <fieldset style="margin:30px 0 0;padding:0;border:0"><legend style="padding:0 0 4px;font-size:20px">מה שיניתם?</legend>
       ${SI_KINDS.map(function(k){ return `<label class="si-opt"><input type="radio" name="si-kind" value="${k.id}" ${f.kind===k.id?'checked':''} onchange="siForm('kind','${k.id}')"><span>${k.label}</span></label>`; }).join('')}
     </fieldset>
     ${f.kind === 'swap' ? `<label class="si-field">עם איזה מוצר?<select onchange="siForm('withCode',this.value)"><option value="">בחירה</option>${others.map(function(o){
       return `<option value="${esc(o.code)}" ${f.withCode===o.code?'selected':''}>${esc(o.title)}</option>`; }).join('')}</select></label>` : ''}
     <label class="si-field">מתי?<input type="date" value="${esc(f.date)}" min="${si.month}-01" max="${siToday()}" onchange="siForm('date',this.value)"></label>
     <button type="button" class="si-save" ${ready?'':'disabled'} onclick="siSaveChange()">${si.saving ? 'שומר...' : 'שמירה'}</button>
-    <p class="si-sub" style="margin-top:10px">אחרי ${SI_MIN_AFTER_DAYS} ימי מסחר תראו ב"שינויים" אם זה עזר.</p>` : ''}`;
+    <p class="si-sub" style="margin-top:10px">אחרי ${SI_MIN_AFTER_DAYS} ימי מסחר תראו ב"שינויים" אם זה עזר.</p>` : ''}
+    ${siMoreTable(it)}
+    <details class="si-det"><summary>מכר לפי ימים</summary><table class="si-table"><thead><tr><th scope="col">יום</th><th scope="col">נמכר</th></tr></thead><tbody>${si.doc.days.map(function(x, i){ return `<tr><th scope="row">${siDate(x)}</th><td>${it.d[i]}</td></tr>`; }).reverse().join('')}</tbody></table></details>`;
 }
 function siForm(k, v){ si.form[k] = v; renderContent(); }
 function siSaveChange(){
@@ -414,7 +663,7 @@ function siChangesHtml(){
   const prev = siPrevMonth(siToday().slice(0,7));
   const list = siStandChanges().filter(function(c){ return c.month === si.month || c.month === prev; });
   const head = siHead('שינויים שעשיתם', 'האם זה עזר?');
-  if(!list.length) return head + '<p style="margin-top:18px">עוד לא סימנתם שינוי. נכנסים למוצר ב"מה לשנות" או ב"כל הבמות" ומסמנים מה שיניתם.</p>';
+  if(!list.length) return head + '<p style="margin-top:18px">עוד לא סימנתם שינוי. נכנסים למוצר ב"מה לעשות" או ב"כל הבמות" ומסמנים מה שיניתם.</p>';
   return head + list.map(function(c){
     const doc = c.month === si.month ? si.doc : si.oldDocs[c.month];
     const codes = c.kind === 'swap' ? [c.code, c.withCode] : [c.code];
@@ -428,7 +677,7 @@ function siChangesHtml(){
 function siResultHtml(doc, code, c, named){
   const title = c.code === code ? c.title : c.withTitle;
   const r = siResult(doc, code, c, siChangesOf(code, c.month));
-  const pre = named ? `<p style="padding-top:12px;font-weight:700">${esc(title)}</p>` : '';
+  const pre = named ? `<p style="padding-top:12px;font-weight:500">${esc(title)}</p>` : '';
   if(!r) return pre + '<p class="si-sub" style="padding:9px 0">אין נתונים למוצר הזה.</p>';
   const per = function(n, days){ return days === 1 ? `${n} ביום מסחר אחד` : `${n} ב-${days} ימי מסחר`; };
   let end;
@@ -456,7 +705,7 @@ function siAllHtml(){
       .sort(function(a,b){ return (a.score==null?9:a.score) - (b.score==null?9:b.score); });
     if(!rows.length) return '';
     return `<table class="si-table"><thead><tr><th scope="col">במה עדיפות ${n}</th><th scope="col">אתם</th><th scope="col">סניפים דומים</th></tr></thead><tbody>
-      ${rows.map(function(i){ return `<tr class="${siIsWeak(i)?'si-w':''}"><th scope="row"><button type="button" class="si-more" style="min-height:0;text-align:right;font-weight:inherit;font-size:17px" onclick="siOpenItem('${esc(i.code)}')">${esc(i.title)}</button></th><td>${i.sold}</td><td>${i.peers==null?'':i.peers}</td></tr>`; }).join('')}</tbody></table>`;
+      ${rows.map(function(i){ return `<tr class="${siIsWeak(i)?'si-w':''}"><th scope="row"><button type="button" class="si-more" onclick="siOpenItem('${esc(i.code)}')">${esc(i.title)}</button></th><td>${i.sold}</td><td>${i.peers==null?'':i.peers}</td></tr>`; }).join('')}</tbody></table>`;
   };
   return siHead('כמה נמכר מכל במה', `${siDate(d.days[0])} עד ${siDate(d.asOf)}. מהחלש לחזק`) + table(1) + table(2)
     + '<p class="si-sub" style="margin-top:12px;font-size:15px">סניפים דומים: סניפים שמוכרים במבצעים בערך כמוכם.</p>';
