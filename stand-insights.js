@@ -1,7 +1,7 @@
 /* ============================================================
-   stand-insights.js — "הבמות שלי" (ינואר 2027)
+   stand-insights.js — "המבצעים שלי" (ינואר 2027; התחיל כ"המבצעים שלי")
    ------------------------------------------------------------
-   מה הסניף רואה: מצב הבמות במבט, מה לטפל בו, למה (לפי המכר היומי),
+   מה הסניף רואה: כל המבצעים שבחוברת לפי חלוקת התצוגה, מה לטפל בו, למה (לפי המכר היומי),
    מה לעשות, ואם שינוי שעשה עזר. הסניף לא מחליף מוצר במוצר שמחוץ לרשימה.
 
    מאיפה הנתונים:
@@ -10,6 +10,7 @@
    - standInsights/{חודש}__all      כמה מכר כל סניף מכל מוצר במה (מי מכר יותר)
    - standInsights/settings           {open} — האם המסך פתוח לסניפים
    - promoBookletArchive/{חודש}      במות החודש הבא, לפני שיש מכר
+   - standInsights/{חודש}__items    הברקודים של כל מבצע, לתמונות מהאתר
    - standChanges                     שינויים שהסניף סימן + סימוני במות רבעון
 
    עד שלוחצים "פתיחה לסניפים" רק צוות רכש ומנהלי-על רואים את המסך.
@@ -25,8 +26,8 @@ const SI_CACHE_MS = 10 * 60 * 1000;
 
 const SI_KINDS = [
   {id:'move', label:'הזזתי למקום אחר בסניף', done:'הוזז למקום אחר בסניף'},
-  {id:'more', label:'מילאתי או הגדלתי את הכמות על הבמה', done:'מולאה או הוגדלה הכמות'},
-  {id:'less', label:'הקטנתי את הכמות על הבמה', done:'הוקטנה הכמות על הבמה'},
+  {id:'more', label:'מילאתי או הגדלתי את הכמות', done:'מולאה או הוגדלה הכמות'},
+  {id:'less', label:'הקטנתי את הכמות', done:'הוקטנה הכמות'},
   {id:'swap', label:'החלפתי עם מוצר אחר מהרשימה', done:'הוחלף עם'}
 ];
 
@@ -43,12 +44,49 @@ const SI_QUARTERS = {
 
 let siOpen = (function(){ try { return localStorage.getItem(SI_OPEN_KEY) === '1'; } catch(e){ return false; } })();
 let si = {
-  tab:'main', code:null, pick:null, more:{},
+  tab:'main', sec:null, code:null, pick:null, more:{},
   key:null, loadedAt:0, loading:false, error:null, req:0,
   current:null, month:null, doc:null, all:null, changes:[], oldDocs:{}, monthChanges:null,
   photos:{}, photosFor:null, plan:null, hist:null, example:false,
   form:{kind:null, withCode:'', date:''}, saving:false
 };
+
+/* ---------- חלוקות התצוגה ----------
+   display=true: תצוגה שהסניף מעמיד בעצמו, ולכן אפשר להזיז, להגדיל ולהחליף.
+   במדף רגיל ובמרקחת המוצר עומד במקומו הקבוע: מתריעים רק כשהוא מפסיק להימכר. */
+const SI_SECTIONS = ['במה עדיפות 1','במה עדיפות 2','שולחן טו בשבט','מבצעים','מבצעים בולט','מערום קרטונים','מקרר בולט','מקפיא בולט','קופות','מרקחת בולט','מרקחת','מדף רגיל'];
+function siSec(it){ return it.section || (it.stand ? 'במה עדיפות ' + it.stand : 'אחר'); }
+function siIsDisplay(sec){ return /במה|מבצעים|בולט|מערום|קופ|שולחן/.test(sec); }
+function siSecName(sec){ return sec === 'שולחן טו בשבט' ? 'שולחן ט"ו בשבט' : sec.replace('במה עדיפות', 'במה'); }
+function siSecList(secs){
+  const rank = function(x){ const i = SI_SECTIONS.indexOf(x); return i === -1 ? 50 : i; };
+  return secs.filter(function(x, i, a){ return a.indexOf(x) === i; }).sort(function(a,b){ return rank(a) - rank(b) || a.localeCompare(b, 'he'); });
+}
+/* סינון לפי חלוקה, בראש המסך */
+function siFilterHtml(secs){
+  if(secs.length < 2) return '';
+  if(si.sec && secs.indexOf(si.sec) === -1) si.sec = null;
+  return `<div class="si-chips" role="group" aria-label="סינון לפי חלוקה">${[null].concat(secs).map(function(x){
+    return `<button type="button" aria-pressed="${si.sec === x}" onclick="siSetSec(this.dataset.s||null)" data-s="${x ? esc(x) : ''}">${x ? esc(siSecName(x)) : 'הכול'}</button>`; }).join('')}</div>`;
+}
+function siSetSec(x){
+  const box = document.querySelector('.si-chips'), at = box ? box.scrollLeft : 0;
+  si.sec = x; si.more = {}; renderContent();
+  const now = document.querySelector('.si-chips'); if(now) now.scrollLeft = at;
+}
+/* מדף אחד לכל חלוקה. הבמות פתוחות, השאר נפתחות בלחיצה */
+function siShelves(items, secOf, tile, flagged){
+  return siSecList(items.map(secOf)).filter(function(x){ return !si.sec || si.sec === x; }).map(function(x){
+    const list = items.filter(function(i){ return secOf(i) === x; }), n = flagged ? list.filter(flagged).length : 0;
+    const key = 'sec:' + x, open = si.sec === x || (key in si.more ? si.more[key] : /^במה/.test(x));
+    const head = `<span>${esc(siSecName(x))}</span><small>${list.length === 1 ? 'מבצע אחד' : list.length + ' מבצעים'}${n ? `, <em>${n} לטפל</em>` : ''}</small>`;
+    let empty = ''; for(let i = list.length; i % 4; i++) empty += '<span class="si-tile" aria-hidden="true"><span class="si-stood"></span></span>';
+    return `<section class="si-shelf">${si.sec === x ? `<div class="si-shead">${head}</div>`
+      : `<button type="button" class="si-shead" aria-expanded="${open}" data-s="${esc(x)}" onclick="siToggleSec(this.dataset.s)">${head}<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="${open ? 'M2 9l5-5 5 5' : 'M2 5l5 5 5-5'}"/></svg></button>`}
+      ${open ? `<div class="si-map">${list.map(tile).join('')}${empty}</div>` : ''}</section>`;
+  }).join('');
+}
+function siToggleSec(x){ const k = 'sec:' + x; si.more[k] = !(k in si.more ? si.more[k] : /^במה/.test(x)); renderContent(); }
 
 /* ---------- הרשאות ---------- */
 function siIsInternalViewer(){
@@ -79,7 +117,7 @@ if(typeof fbAuth !== 'undefined' && fbAuth){
 }
 function siToggleOpen(){
   const next = !siOpen;
-  if(!confirm(next ? 'לפתוח את "הבמות שלי" לכל הסניפים?' : 'להסתיר את "הבמות שלי" מהסניפים?')) return;
+  if(!confirm(next ? 'לפתוח את "המבצעים שלי" לכל הסניפים?' : 'להסתיר את "המבצעים שלי" מהסניפים?')) return;
   db.collection('standInsights').doc('settings').set({
     open: next, updatedBy: currentUserEmail, updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   }).then(function(){ siApplyOpen(next); toast(next ? 'המסך פתוח לסניפים' : 'המסך מוסתר מהסניפים'); })
@@ -192,10 +230,10 @@ function siStandChanges(){
 function siChangesOf(code, month){
   return siStandChanges().filter(function(c){ return c.month === month && (c.code === code || c.withCode === code); });
 }
-/* באיזו במה המוצר עומד עכשיו, אחרי ההחלפות שהסניף סימן */
+/* באיזו חלוקה המוצר עומד עכשיו, אחרי ההחלפות שהסניף סימן */
 function siStandNow(){
   const map = {};
-  ((si.doc && si.doc.items) || []).forEach(function(i){ map[i.code] = i.stand; });
+  ((si.doc && si.doc.items) || []).forEach(function(i){ map[i.code] = siSec(i); });
   siStandChanges().filter(function(c){ return c.month === si.month && c.kind === 'swap'; }).reverse().forEach(function(c){
     if(!(c.code in map) || !(c.withCode in map)) return;
     const t = map[c.code]; map[c.code] = map[c.withCode]; map[c.withCode] = t;
@@ -245,7 +283,7 @@ function siKindText(c, code){
   if(c.kind === 'swap') return 'הוחלף עם ' + (c.code === code ? c.withTitle : c.title);
   return k ? k.done : c.kind;
 }
-/* להדגשה בטבלת "כל הבמות" */
+/* להדגשה בטבלת "כל המבצעים" */
 function siIsWeak(i){ return i.status === 'weak' || i.status === 'stopped' || i.status === 'none'; }
 /* ---------- מסכים ---------- */
 function siInjectStyleOnce(){
@@ -264,10 +302,16 @@ function siInjectStyleOnce(){
     .si-tabs button[aria-current]{border-bottom-color:var(--si-leaf);color:var(--text-primary);font-weight:500;}
 
     /* הבמות: המוצרים עומדים על מדף */
-    .si-shelf{margin-top:22px;padding:14px 10px 16px;border-radius:14px;background:var(--surface-1);}
+    .si-shelf{margin-top:16px;padding:14px 10px 16px;border-radius:14px;background:var(--surface-1);}
     html:not([data-theme="dark"]) .si-shelf{background:#fff;}
     .si-shelf+.si-shelf{margin-top:12px;}
-    .si-shelf>p{padding:0 6px;font-size:15px;color:var(--text-secondary);}
+    .si-shead{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:0 6px;border:0;background:none;color:inherit;font:inherit;text-align:right;}
+    button.si-shead{cursor:pointer;} .si-shead small{font-size:14px;color:var(--text-secondary);} .si-shead em{font-style:normal;font-weight:500;color:var(--si-warm);} .si-shead svg{margin-inline-start:auto;color:var(--muted);}
+    .si-chips{display:flex;gap:8px;margin:18px -14px 0;padding:2px 14px 6px;overflow-x:auto;scrollbar-width:none;}
+    .si-chips::-webkit-scrollbar{display:none;}
+    .si-chips button{flex-shrink:0;min-height:38px;padding:0 15px;border:1px solid var(--si-line);border-radius:19px;background:none;color:inherit;font:inherit;font-size:15px;cursor:pointer;}
+    .si-chips button[aria-pressed="true"]{border-color:var(--si-leaf);background:var(--si-leaf);color:#fff;}
+    html[data-theme="dark"] .si-chips button[aria-pressed="true"]{color:#10130c;}
     .si-map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));row-gap:16px;margin-top:6px;}
     .si-tile{display:flex;flex-direction:column;align-items:stretch;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:center;cursor:pointer;}
     .si-stood{display:flex;align-items:flex-end;justify-content:center;height:82px;padding:0 6px;border-bottom:4px solid #dfd8cb;}
@@ -346,15 +390,15 @@ const SI_ARROW = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" st
 
 function viewStandInsights(){
   siInjectStyleOnce();
-  if(!siIsVisibleToCurrentUser()) return '<div class="si"><h1>הבמות שלי</h1><p>המסך עוד לא נפתח לסניפים.</p></div>';
+  if(!siIsVisibleToCurrentUser()) return '<div class="si"><h1>המבצעים שלי</h1><p>המסך עוד לא נפתח לסניפים.</p></div>';
   siEnsureLoaded();
   const office = session.branchInfo ? '' : siOfficeHtml();
   const it = si.code ? siItem(si.code) : null;
   if(it) return `<div class="si">${office}${siProductHtml(it)}</div>`;
-  const tabs = [['main','מה לעשות'],['changes','שינויים'],['all','כל הבמות'],['quarter','הרבעון']];
+  const tabs = [['main','מה לעשות'],['changes','שינויים'],['all','כל המבצעים'],['quarter','הרבעון']];
   const body = {main:siMainHtml, changes:siChangesHtml, all:siAllHtml, quarter:siQuarterHtml}[si.tab]();
   return `<div class="si">${office}
-    <nav class="si-tabs" aria-label="הבמות שלי">${tabs.map(function(t){
+    <nav class="si-tabs" aria-label="המבצעים שלי">${tabs.map(function(t){
       return `<button type="button" ${si.tab===t[0]?'aria-current="page"':''} onclick="siGo('${t[0]}')">${t[1]}</button>`; }).join('')}</nav>
     ${body}</div>`;
 }
@@ -374,7 +418,7 @@ function siBlocked(title){
   else if(!c && !si.plan) msg = 'עוד אין נתונים.';
   else if(si.plan) msg = `הנתונים של ${siMonthName(si.plan.month)} יעלו אחרי קובץ המכר הראשון של החודש.`;
   else if(c.month !== thisMonth) msg = `הנתונים של ${siMonthName(thisMonth)} יעלו אחרי קובץ המכר הראשון של החודש.`;
-  else if(c.state === 'sale') msg = 'החודש SALE, לכן אין המלצות לבמות.';
+  else if(c.state === 'sale') msg = 'החודש SALE, לכן אין המלצות.';
   else if(c.state === 'ok' || c.state === 'collecting') msg = 'אין נתוני מכר לסניף הזה.';
   else msg = 'הנתונים של החודש עוד לא מוכנים.';
   return siHead(title, esc(siBranchName() || '')) + `<p style="margin-top:18px">${msg}</p>`;
@@ -413,14 +457,24 @@ function siPer(n){ return n >= 3 ? 'כ-' + Math.round(n) : n >= 1 ? 'כ-' + (Mat
 
 /* -> {type, act:true=צריך טיפול, why, todo} */
 function siWhy(it, doc){
+  const n = it.d.length, tail = siBack(doc, n, 3);
+  /* מבצע שנגמר באמצע החודש (למשל ט"ו בשבט): אין מכר בכל הרשת */
+  if(tail > 0 && siSum(it.chain, tail, n) === 0 && siSum(it.chain, 0, tail) > 0) return {type:'ended', act:false, why:`המבצע הסתיים. מכרתם ${it.sold}`, todo:''};
+  const w = siWhyRaw(it, doc);
+  if(siIsDisplay(siSec(it)) || !w.act || w.type === 'gone' || w.type === 'never') return w;
+  if(w.type === 'holes' && siGaps(it, doc).pop().to >= siBack(doc, n, 6)) return Object.assign(w, {todo:'לוודא שיש מלאי על המדף'});
+  return {type:'ok', act:false, why:`מכרתם ${it.sold}${it.peers != null ? `, סניפים דומים ${it.peers}` : ''}`, todo:''};
+}
+function siWhyRaw(it, doc){
   const n = it.d.length, day = function(i){ return siDate(doc.days[i]); };
-  const td = siSum(doc.trading, 0, n), gaps = siGaps(it, doc), last = gaps[gaps.length-1];
+  /* ימי המסחר שבהם המבצע היה פעיל ברשת */
+  const td = doc.trading.reduce(function(s, t, i){ return s + (t && siSum(it.chain, 0, i + 1) > 0 ? 1 : 0); }, 0) || 1, gaps = siGaps(it, doc), last = gaps[gaps.length-1];
   const peers = it.peers, expDay = it.share ? it.share * siSum(it.chain, 0, n) / td : null;
   if(it.status === 'none')
-    return {type:'never', act:true, why:`לא נמכר החודש בכלל${peers ? `. סניפים דומים מכרו ${peers}` : ''}`, todo:'לבדוק שהוא הגיע לסניף ועומד על הבמה'};
+    return {type:'never', act:true, why:`לא נמכר החודש בכלל${peers ? `. סניפים דומים מכרו ${peers}` : ''}`, todo:'לבדוק שהוא הגיע לסניף ועומד במקום'};
   if(last && last.open){
-    const before = it.sold / Math.max(1, siSum(doc.trading, 0, last.from));
-    return {type:'gone', act:true, why:`לא נמכר מאז ${siDate(it.lastSale)}. לפני כן מכרתם ${siPer(before)} ביום`, todo:'לבדוק מלאי ולהחזיר לבמה'};
+    const before = it.sold / Math.max(1, siSum(doc.trading, Math.max(0, it.chain.findIndex(function(x){ return x > 0; })), last.from));
+    return {type:'gone', act:true, why:`לא נמכר מאז ${siDate(it.lastSale)}. לפני כן מכרתם ${siPer(before)} ביום`, todo:'לבדוק מלאי ולהחזיר למקום'};
   }
   /* שבוע אחרון מול השבוע שלפניו, ביחס למה שקרה בשאר הסניפים */
   const b = siBack(doc, n, 6), a = b > 0 ? siBack(doc, b, 6) : -1;
@@ -445,7 +499,7 @@ function siWhy(it, doc){
       const offChain = gaps.reduce(function(s,g){ return s + siSum(it.chain, g.from, g.to + 1); }, 0);
       const okOutside = it.sold >= .7 * it.share * (siSum(it.chain, 0, n) - offChain);
       const g = gaps.slice().sort(function(x,y){ return y.days - x.days; })[0];
-      if(okOutside) return {type:'holes', act:true, why:`${gaps.length === 1 ? `לא נמכר בין ${day(g.from)} ל-${day(g.to)}` : `לא נמכר ב-${off} ימי מסחר החודש`}. בשאר הימים נמכר טוב, אז כנראה נגמר`, todo:'להחזיק יותר מלאי על הבמה'};
+      if(okOutside) return {type:'holes', act:true, why:`${gaps.length === 1 ? `לא נמכר בין ${day(g.from)} ל-${day(g.to)}` : `לא נמכר ב-${off} ימי מסחר החודש`}. בשאר הימים נמכר טוב, אז כנראה נגמר`, todo:'להחזיק יותר מלאי'};
       return {type:'holes', act:true, why:`לא נמכר בין ${day(g.from)} ל-${day(g.to)}, וגם בשאר הימים נמכר מעט`, todo:'לוודא שיש מלאי, ולהעביר למקום בולט יותר'};
     }
     let on = 0; it.d.forEach(function(x, i){ if(doc.trading[i] && x > 0) on++; });
@@ -459,11 +513,13 @@ function siWhy(it, doc){
 }
 /* מוצר חלש בבמה 1 + מוצר חזק בבמה 2 = אפשר להחליף ביניהם */
 function siSwapFor(it, stand){
-  if(stand[it.code] !== 1) return null;
-  return si.doc.items.filter(function(x){ return x.status === 'strong' && stand[x.code] === 2 && !siPending(x.code); })
+  if(stand[it.code] !== 'במה עדיפות 1') return null;
+  return si.doc.items.filter(function(x){ return x.status === 'strong' && stand[x.code] === 'במה עדיפות 2' && !siPending(x.code); })
     .sort(function(a,b){ return b.score - a.score; })[0] || null;
 }
 function siTiny(t){
+  const club = /^\s*לחברי\s*מועדון\s*[:׃\-–]?\s*(.+)$/.exec(siFixQuotes(t));
+  if(club) return club[1].trim();
   let s = siFixQuotes(t).split('/')[0].replace(/(^|\s)(אורגני|אורגנית|אורגניות|אורגניים|טהור|לל"ג|ללג)(?=[\s,]|$)/g, ' ').replace(/\s+/g, ' ').trim();
   /* אחרי שתי מילים לפחות, המספר או "ללא" פותחים את הפירוט: קמח כוסמין | 70% מנופה */
   s = s.replace(/^(\S*[א-ת]\S*\s\S*[א-ת]\S*(?:\s\S*[א-ת]\S*)*?)\s+(?:\d|ללא\s).*$/, '$1');
@@ -482,25 +538,18 @@ function siLoadPhotos(){
   const key = showPlan ? si.plan.month : si.doc.asOf.slice(0,7);
   if(si.photosFor === key) return;
   si.photosFor = key; si.photos = {};
-  const items = showPlan ? si.plan.items : si.doc.items, codes = items.map(function(i){ return i.code; }), q = [];
-  for(let i = 0; i < codes.length; i += 14){
-    const part = codes.slice(i, i + 14);
-    /* הקוד עשוי להישמר כמספר או כטקסט */
-    q.push(db.collection('purchasingPromoItems').where('code', 'in', part.concat(part.map(Number).filter(function(n){ return !isNaN(n); }))).get());
-  }
+  const items = showPlan ? si.plan.items : si.doc.items;
   catEnsureLoaded();
   const catalog = new Promise(function(done){
     let n = 0;
     (function wait(){ if(cat.loaded || ++n > 60) done(); else setTimeout(wait, 250); })();
   });
-  Promise.all([Promise.all(q).catch(function(){ return []; }), catalog]).then(function(r){
+  Promise.all([db.collection('standInsights').doc(key + '__items').get().catch(function(){ return null; }), catalog]).then(function(r){
     if(si.photosFor !== key) return;
     const byCode = {}, own = {};
-    r[0].forEach(function(snap){ snap.forEach(function(d){
-      const x = d.data(), c = String(x.code);
-      (byCode[c] = byCode[c] || []).push(d.id);
-      if(x.imageUrl && !own[c]) own[c] = x.imageUrl;
-    }); });
+    let links = {};
+    try { links = r[0] && r[0].exists ? JSON.parse(r[0].data().data) : {}; } catch(e){}
+    Object.keys(links).forEach(function(c){ byCode[c] = links[c].b || []; if(links[c].u) own[c] = links[c].u; });
     items.forEach(function(it){
       const hit = (byCode[it.code] || []).map(function(b){ return cat.byCode[catKey(b)]; }).find(function(p){ return p && p.img; })
         || (byCode[it.code] ? null : siCatalogByName(it.title));
@@ -570,10 +619,10 @@ function siMoreTable(it){
     ${rest ? `<button type="button" class="si-more" onclick="siShowMore('who')">עוד ${rest} סניפים</button>` : ''}`;
 }
 /* המשפט הקצר שמופיע בגדול */
-const SI_LEAD = {gone:'כנראה לא על הבמה', never:'עוד לא נמכר החודש', holes:'היו ימים שלא נמכר', place:'כנראה לא שמים לב אליו', down:'נחלש השבוע',
-                 up:'מתחזק', back:'חזר להימכר', strong:'חזק אצלכם', ok:'בסדר'};
+const SI_LEAD = {gone:'כנראה חסר', never:'עוד לא נמכר החודש', holes:'היו ימים שלא נמכר', place:'כנראה לא שמים לב אליו', down:'נחלש השבוע',
+                 up:'מתחזק', back:'חזר להימכר', strong:'חזק אצלכם', ended:'הסתיים', ok:'בסדר'};
 
-/* ---------- לפני שיש מכר: הבמות של החודש הבא ----------
+/* ---------- לפני שיש מכר: המבצעים של החודש הבא ----------
    בחודש SALE, מה-20 לחודש, מציגים את במות החודש הבא מתוך החוברת. בתחילת חודש, עד
    שיש 5 ימי מסחר, את במות החודש עצמו. לכל מוצר שדומה למוצר שכבר עמד על במה
    מוסיפים מה קרה איתו בסניף הזה, כדי להיערך מראש. */
@@ -593,8 +642,8 @@ function siShortTitle(t){
 function siPlanFrom(month, data){
   const raw = (data && (data.codes || data.promos)) || {}, list = [];
   (Array.isArray(raw) ? raw.map(function(e){ return [e && e.code, e]; }) : Object.keys(raw).map(function(k){ return [k, raw[k]]; })).forEach(function(x){
-    const e = x[1], m = e && !e.sale && /במה\s*עדיפות\s*([12])/.exec(e.section || '');
-    if(m) list.push({code:String(x[0]), stand:+m[1], title:siShortTitle(e.title) || 'מבצע ' + x[0], price:e.price, template:e.template || '', note:String(e.note || '').trim()});
+    const e = x[1];
+    if(e && !e.sale) list.push({code:String(x[0]), section:String(e.section || 'אחר').replace(/\s+/g,' ').trim(), title:siShortTitle(e.title) || 'מבצע ' + x[0], price:e.price, template:e.template || '', note:String(e.note || '').trim()});
   });
   return list.length ? {month:month, items:list} : null;
 }
@@ -610,9 +659,11 @@ function siOffer(it){
 function siNoteDates(note){ const m = String(note).match(/\d{1,2}\.\d{1,2}/g); return m && m.length >= 2 ? [m[0], m[1]] : null; }
 function siKind(t){ return siTiny(t).replace(/['"׳״]/g,'').split(' '); }
 function siSimilarItem(title, items){
-  const a = siKind(title);
+  const club = function(t){ return /^\s*לחברי\s*מועדון/.test(t); }, a = siKind(title);
   return items.find(function(x){
+    if(club(title) !== club(x.title)) return false;
     const b = siKind(x.title);
+    if(club(title)) return a.join(' ') === b.join(' ');
     if(a.length > 1 && b.length > 1) return a[0] === b[0] && a[1] === b[1];
     const s = a.length === 1 ? a[0] : b[0], o = a.length === 1 ? b[0] : a[0];
     return s.length >= 5 && (s.indexOf(o) === 0 || o.indexOf(s) === 0) && o.length >= 5;
@@ -624,77 +675,84 @@ function siLesson(it, hist){
   if(!old) return null;
   const w = siWhy(old, hist), g = siGaps(old, hist).sort(function(a,b){ return b.days - a.days; })[0];
   const when = 'ב' + siMonthName(hist.asOf.slice(0,7)), name = siTiny(old.title);
-  if(old.status === 'none') return {rank:1, line:`${when} ${name} לא נמכר אצלכם בכלל`, todo:'לוודא שהפעם הוא מגיע ועומד על הבמה'};
+  if(old.status === 'none') return {rank:1, line:`${when} ${name} לא נמכר אצלכם בכלל`, todo:'לוודא שהפעם הוא מגיע'};
   if(g) return {rank:0, line:`${when} ${name} לא נמכר אצלכם ${g.days} ימי מסחר ברצף, ${siDate(hist.days[g.from])} עד ${siDate(hist.days[g.to])}`, todo:'לוודא שיש מלאי לכל החודש'};
   if(old.status === 'weak' && old.sold < .75 * old.peers) return {rank:2, line:`${when} מכרתם ${old.sold} ${name}, סניפים דומים ${old.peers}`, todo:'לתת לו מקום בולט מהיום הראשון'};
   if(old.status === 'strong' || (old.peers && old.sold >= 1.3 * old.peers)) return {rank:3, line:`${when} ${name} היה חזק אצלכם: ${old.sold}, סניפים דומים ${old.peers}`, todo:'לשים אותו במקום הכי טוב'};
   return null;
 }
+/* מבצעים עם תאריכים משלהם: שורה אחת לכל טווח תאריכים */
+function siDatedHtml(items, row){
+  const by = {};
+  items.forEach(function(i){ const k = siNoteDates(i.note).join('|'); (by[k] = by[k] || []).push(i); });
+  return Object.keys(by).map(function(k){
+    const d = k.split('|'), l = by[k];
+    if(l.length === 1) return row(l[0], `המבצע רק מ-${d[0]} עד ${d[1]}`, `להעמיד לקראת ${d[0]}`);
+    return `<div class="si-row si-still"><span><b>${l.length} מבצעים רק מ-${d[0]} עד ${d[1]}</b><span class="si-line">${l.map(function(i){ return esc(siTiny(i.title)); }).join(', ')}.</span><span class="si-line si-strongline">להעמיד לקראת ${d[0]}.</span></span></div>`;
+  }).join('');
+}
 function siPlanHtml(){
   const plan = si.plan, name = siMonthName(plan.month);
   const started = siToday().slice(0,7) === plan.month;
-  const shelf = [1,2].map(function(n){
-    const list = plan.items.filter(function(i){ return i.stand === n; });
-    if(!list.length) return '';
-    let empty = ''; for(let i = list.length; i % 4; i++) empty += '<span class="si-tile" aria-hidden="true"><span class="si-stood"></span></span>';
-    return `<section class="si-shelf"><p>במה ${n}</p><div class="si-map">${list.map(function(i){
-      return `<div class="si-tile si-ok"><span class="si-stood">${siImg(i)}</span><b>${esc(siTiny(i.title))}</b><span class="si-offer">${esc(siOffer(i))}</span></div>`; }).join('')}${empty}</div></section>`;
-  }).join('');
-  const lessons = plan.items.map(function(i){ return {it:i, l:siLesson(i, si.hist)}; }).filter(function(x){ return x.l; })
-    .sort(function(a,b){ return a.l.rank - b.l.rank; });
-  const dated = plan.items.filter(function(i){ return siNoteDates(i.note); });
+  const chips = siFilterHtml(siSecList(plan.items.map(siSec)));
+  const mine = plan.items.filter(function(i){ return !si.sec || siSec(i) === si.sec; });
+  const shelf = siShelves(mine, siSec, function(i){
+    return `<div class="si-tile si-ok"><span class="si-stood">${siImg(i)}</span><b>${esc(siTiny(i.title))}</b><span class="si-offer">${esc(siOffer(i))}</span></div>`; });
+  const lessons = mine.map(function(i){ return {it:i, l:siLesson(i, si.hist)}; }).filter(function(x){ return x.l && (siIsDisplay(siSec(x.it)) || x.l.rank === 0); })
+    .sort(function(a,b){ return siIsDisplay(siSec(b.it)) - siIsDisplay(siSec(a.it)) || a.l.rank - b.l.rank; });
+  const showL = si.more.les ? lessons : lessons.slice(0, 5), restL = lessons.length - showL.length;
+  const dated = mine.filter(function(i){ return siNoteDates(i.note); });
   const row = function(it, line, todo){ return `<div class="si-row si-still">${siPic(it)}<span><b>${esc(siTiny(it.title))}</b><span class="si-line">${esc(line)}.</span><span class="si-line si-strongline">${esc(todo)}.</span></span></div>`; };
   const min = (si.current && si.current.minTradingDays) || 5;
-  return siHead(`הבמות של ${name}`, `${esc(siBranchName() || '')}`) + shelf
+  return siHead(`המבצעים של ${name}`, `${esc(siBranchName() || '')}`) + chips + shelf
     + (lessons.length || dated.length ? `<h2>${started ? 'שימו לב' : 'להתכונן מראש'}</h2>` : '')
-    + lessons.map(function(x){ return row(x.it, x.l.line, x.l.todo); }).join('')
-    + dated.map(function(i){ const d = siNoteDates(i.note); return row(i, `המבצע רק מ-${d[0]} עד ${d[1]}`, `להעמיד על הבמה לקראת ${d[0]}`); }).join('')
+    + showL.map(function(x){ return row(x.it, x.l.line, x.l.todo); }).join('')
+    + (restL ? `<button type="button" class="si-more" onclick="siShowMore('les')">עוד ${restL}</button>` : '')
+    + siDatedHtml(dated, row)
     + `<p class="si-sub" style="margin-top:26px">מה עובד אצלכם ומה כדאי לשנות יופיע כאן אחרי ${min} ימי מסחר${started && si.doc ? `. עד עכשיו עברו ${si.doc.tradingDays}` : ` של ${name}`}.</p>`;
 }
 
 function siMainHtml(){
   if(si.plan && (!si.doc || si.doc.state === 'collecting')) return siPlanHtml();
-  const blocked = siBlocked('מה לעשות בבמות');
+  const blocked = siBlocked('מה לעשות עכשיו');
   if(blocked) return blocked;
-  const d = si.doc, head = siHead('מה לעשות בבמות', `${esc(d.branch)}, נכון ל-${siDate(d.asOf)}`);
+  const d = si.doc, head = siHead('מה לעשות עכשיו', `${esc(d.branch)}, נכון ל-${siDate(d.asOf)}`);
   if(d.state === 'collecting'){
     return head + `<p style="margin-top:18px">תחילת חודש, עוד אין מספיק ימים להשוות. ההמלצות יעלו אחרי ${(si.current && si.current.minTradingDays) || 5} ימי מסחר. עד עכשיו עברו ${d.tradingDays}.</p>`;
   }
   const stand = siStandNow();
-  const all = d.items.map(function(it){ return {it:it, w:siWhy(it, d), p:siPending(it.code)}; });
+  const every = d.items.map(function(it){ return {it:it, w:siWhy(it, d), p:siPending(it.code)}; });
+  const chips = siFilterHtml(siSecList(every.map(function(x){ return stand[x.it.code]; })));
+  const all = every.filter(function(x){ return !si.sec || stand[x.it.code] === si.sec; });
   const lost = function(x){ return (x.it.peers || 0) - x.it.sold; };
   const act = all.filter(function(x){ return x.w.act && !x.p; }).sort(function(a,b){ return lost(b) - lost(a); });
   const wait = all.filter(function(x){ return x.p; });
-  const good = all.filter(function(x){ return !x.p && (x.w.type === 'back' || x.w.type === 'up' || x.w.type === 'strong'); })
+  const good = all.filter(function(x){ return !x.p && siIsDisplay(stand[x.it.code]) && (x.w.type === 'back' || x.w.type === 'up' || x.w.type === 'strong'); })
     .sort(function(a,b){ return (a.w.type === 'strong') - (b.w.type === 'strong') || b.it.sold - a.it.sold; });
   const show = si.more.act ? act : act.slice(0, SI_FIRST_ITEMS), rest = act.length - show.length;
   const showGood = si.more.good ? good : good.slice(0, SI_FIRST_ITEMS), restGood = good.length - showGood.length;
-  return head + siMapHtml(all, stand)
+  return head + chips
     + (act.length ? `<h2>לטפל עכשיו</h2><p class="si-sub" style="font-size:14px">כל נקודה היא יום מסחר. נקודה ריקה: לא נמכר.</p>${show.map(function(x){ return siCardHtml(x, stand); }).join('')}` : '<h2>אין מה לטפל כרגע</h2>')
     + (rest ? `<button type="button" class="si-more" onclick="siShowMore('act')">עוד ${rest}</button>` : '')
     + (wait.length ? `<h2>שיניתם, מחכים לתוצאה</h2>${wait.map(function(x){ return siRowHtml(x.it, siKindText(x.p.change, x.it.code) + ' ב-' + siDate(x.p.change.date) + '. ' + siWaitText(x.p.days), ''); }).join('')}` : '')
     + (good.length ? `<h2>הולך טוב אצלכם</h2>${showGood.map(function(x){ return siRowHtml(x.it, x.w.why, x.w.todo); }).join('')}` : '')
-    + (restGood ? `<button type="button" class="si-more" onclick="siShowMore('good')">עוד ${restGood}</button>` : '');
+    + (restGood ? `<button type="button" class="si-more" onclick="siShowMore('good')">עוד ${restGood}</button>` : '')
+    + (si.sec ? '' : '<h2>כל המבצעים</h2>') + siMapHtml(all, stand);
 }
 function siMapHtml(all, stand){
+  const rank = function(x){ return x.w.act && !x.p ? 0 : x.w.type === 'ok' || x.w.type === 'ended' ? 2 : 1; };
   const tile = function(x){
     const c = x.w.act && !x.p ? 'bad' : ['strong','back','up'].indexOf(x.w.type) !== -1 ? 'good' : 'ok';
-    const t = x.p ? 'שיניתם' : {bad:'לטפל', good:{strong:'חזק', back:'חזר', up:'מתחזק'}[x.w.type], ok:''}[c];
+    const t = x.p ? 'שיניתם' : x.w.type === 'ended' ? 'הסתיים' : {bad:'לטפל', good:{strong:'חזק', back:'חזר', up:'מתחזק'}[x.w.type], ok:''}[c];
     return `<button type="button" class="si-tile si-${c}" onclick="siOpenItem('${esc(x.it.code)}')"><span class="si-stood">${siImg(x.it)}</span><b>${esc(siTiny(x.it.title))}</b><span>${t}</span></button>`;
   };
-  const rank = function(x){ return x.w.act ? 0 : x.w.type === 'ok' ? 2 : 1; };
-  return [1,2].map(function(n){
-    const list = all.filter(function(x){ return stand[x.it.code] === n; }).sort(function(a,b){ return rank(a) - rank(b); });
-    if(!list.length) return '';
-    let empty = ''; for(let i = list.length; i % 4; i++) empty += '<span class="si-tile" aria-hidden="true"><span class="si-stood"></span></span>';
-    return `<section class="si-shelf"><p>במה ${n}</p><div class="si-map">${list.map(tile).join('')}${empty}</div></section>`;
-  }).join('');
+  return siShelves(all.slice().sort(function(a,b){ return rank(a) - rank(b); }), function(x){ return stand[x.it.code]; }, tile, function(x){ return x.w.act && !x.p; });
 }
 function siTodoText(w, sw){ return `${esc(w.todo)}${sw ? `, או להחליף עם ${esc(siTiny(sw.title))} מבמה 2 שחזק אצלכם` : ''}.`; }
 function siCardHtml(x, stand){
   const it = x.it, sw = x.w.type === 'place' ? siSwapFor(it, stand) : null;
   return `<article class="si-item">${siPic(it)}<div>
-    <p class="si-name">${esc(it.title)}</p>
+    <p class="si-name">${esc(it.title)}, ${esc(siSecName(stand[it.code]))}</p>
     <h3>${SI_LEAD[x.w.type]}</h3>
     <p>${esc(x.w.why)}.</p>
     ${siDots(it, si.doc)}
@@ -711,9 +769,9 @@ function siWaitText(days){ return days ? `עברו ${days} מתוך ${SI_MIN_AFT
 
 function siProductHtml(it){
   const stand = siStandNow()[it.code], f = si.form;
-  const others = si.doc.items.filter(function(x){ return x.code !== it.code; });
+  const others = si.doc.items.filter(function(x){ return x.code !== it.code && siIsDisplay(siSec(x)); });
   const isPlain = /מחיר נקוב/.test(it.template);
-  const sub = (isPlain && it.price ? it.price.toFixed(2) + ' ₪, ' : '') + 'במה עדיפות ' + stand;
+  const sub = (isPlain && it.price ? it.price.toFixed(2) + ' ₪, ' : '') + siSecName(stand);
   const canMark = !!siBranchEmail() && si.current && si.month === si.current.month;
   const p = siPending(it.code), w = si.doc.state === 'ok' ? siWhy(it, si.doc) : null, sw = w && w.type === 'place' ? siSwapFor(it, siStandNow()) : null;
   const ready = f.kind && f.date && (f.kind !== 'swap' || f.withCode) && !si.saving;
@@ -726,7 +784,7 @@ function siProductHtml(it){
     ${p ? `<p style="margin-top:10px">שיניתם ב-${siDate(p.change.date)}: ${esc(siKindText(p.change, it.code))}. ${siWaitText(p.days)}.</p>` : ''}
     ${canMark ? `
     <fieldset style="margin:30px 0 0;padding:0;border:0"><legend style="padding:0 0 4px;font-size:20px">מה שיניתם?</legend>
-      ${SI_KINDS.map(function(k){ return `<label class="si-opt"><input type="radio" name="si-kind" value="${k.id}" ${f.kind===k.id?'checked':''} onchange="siForm('kind','${k.id}')"><span>${k.label}</span></label>`; }).join('')}
+      ${SI_KINDS.filter(function(k){ return siIsDisplay(stand) || k.id === 'more'; }).map(function(k){ return `<label class="si-opt"><input type="radio" name="si-kind" value="${k.id}" ${f.kind===k.id?'checked':''} onchange="siForm('kind','${k.id}')"><span>${k.label}</span></label>`; }).join('')}
     </fieldset>
     ${f.kind === 'swap' ? `<label class="si-field">עם איזה מוצר?<select onchange="siForm('withCode',this.value)"><option value="">בחירה</option>${others.map(function(o){
       return `<option value="${esc(o.code)}" ${f.withCode===o.code?'selected':''}>${esc(o.title)}</option>`; }).join('')}</select></label>` : ''}
@@ -765,7 +823,7 @@ function siChangesHtml(){
   const prev = siPrevMonth(siToday().slice(0,7));
   const list = siStandChanges().filter(function(c){ return c.month === si.month || c.month === prev; });
   const head = siHead('שינויים שעשיתם', 'האם זה עזר?');
-  if(!list.length) return head + '<p style="margin-top:18px">עוד לא סימנתם שינוי. נכנסים למוצר ב"מה לעשות" או ב"כל הבמות" ומסמנים מה שיניתם.</p>';
+  if(!list.length) return head + '<p style="margin-top:18px">עוד לא סימנתם שינוי. נכנסים למוצר ב"מה לעשות" או ב"כל המבצעים" ומסמנים מה שיניתם.</p>';
   return head + list.map(function(c){
     const doc = c.month === si.month ? si.doc : si.oldDocs[c.month];
     const codes = c.kind === 'swap' ? [c.code, c.withCode] : [c.code];
@@ -799,17 +857,18 @@ function siResultHtml(doc, code, c, named){
 function siMonthEnd(m){ return m + '-' + String(new Date(+m.slice(0,4), +m.slice(5,7), 0).getDate()).padStart(2,'0'); }
 
 function siAllHtml(){
-  const blocked = siBlocked('כמה נמכר מכל במה');
+  const blocked = siBlocked('כמה נמכר מכל מבצע');
   if(blocked) return blocked;
-  const d = si.doc, stand = siStandNow();
-  const table = function(n){
-    const rows = d.items.filter(function(i){ return stand[i.code] === n; })
+  const d = si.doc, stand = siStandNow(), secs = siSecList(d.items.map(function(i){ return stand[i.code]; }));
+  const chips = siFilterHtml(secs);
+  const table = function(x){
+    const rows = d.items.filter(function(i){ return stand[i.code] === x; })
       .sort(function(a,b){ return (a.score==null?9:a.score) - (b.score==null?9:b.score); });
-    if(!rows.length) return '';
-    return `<table class="si-table"><thead><tr><th scope="col">במה עדיפות ${n}</th><th scope="col">אתם</th><th scope="col">סניפים דומים</th></tr></thead><tbody>
+    return `<table class="si-table"><thead><tr><th scope="col">${esc(siSecName(x))}</th><th scope="col">אתם</th><th scope="col">סניפים דומים</th></tr></thead><tbody>
       ${rows.map(function(i){ return `<tr class="${siIsWeak(i)?'si-w':''}"><th scope="row"><button type="button" class="si-more" onclick="siOpenItem('${esc(i.code)}')">${esc(i.title)}</button></th><td>${i.sold}</td><td>${i.peers==null?'':i.peers}</td></tr>`; }).join('')}</tbody></table>`;
   };
-  return siHead('כמה נמכר מכל במה', `${siDate(d.days[0])} עד ${siDate(d.asOf)}. מהחלש לחזק`) + table(1) + table(2)
+  return siHead('כמה נמכר מכל מבצע', `${siDate(d.days[0])} עד ${siDate(d.asOf)}. מהחלש לחזק`) + chips
+    + secs.filter(function(x){ return !si.sec || si.sec === x; }).map(table).join('')
     + '<p class="si-sub" style="margin-top:12px;font-size:15px">סניפים דומים: סניפים שמוכרים במבצעים בערך כמוכם.</p>';
 }
 
@@ -839,13 +898,13 @@ function siOfficeHtml(){
   const c = si.current || {}, names = si.current ? siBranchNames() : [], cur = siBranchName();
   const status = !si.current ? (si.loading ? 'טוען...' : 'הסקריפט היומי עוד לא כתב נתונים.')
     : `${siMonthName(c.month)}, נכון ל-${siDate(c.asOf)}. ` + ({
-        ok:`נמצאו ${c.matched} מתוך ${c.stands} מוצרי במה בקובץ המכר.`,
-        collecting:`נמצאו ${c.matched} מתוך ${c.stands} מוצרי במה. עברו ${c.tradingDays} ימי מסחר.`,
-        mismatch:`רק ${c.matched} מתוך ${c.stands} קודי במה נמצאו בקובץ המכר, לכן לא מוצגות המלצות.`,
+        ok:`נמצאו ${c.matched} מתוך ${c.stands} מבצעים בקובץ המכר.`,
+        collecting:`נמצאו ${c.matched} מתוך ${c.stands} מבצעים. עברו ${c.tradingDays} ימי מסחר.`,
+        mismatch:`רק ${c.matched} מתוך ${c.stands} קודים נמצאו בקובץ המכר, לכן לא מוצגות המלצות.`,
         sale:'חודש SALE, אין המלצות.', 'no-booklet':'לא נמצאה חוברת לחודש הזה.'}[c.state] || c.state);
   return `<div class="si-office">
     ${siIsInternalViewer() ? `${si.current && c.month !== siToday().slice(0,7) ? `<p>נתוני המכר האחרונים: ${siMonthName(c.month)}, נכון ל-${siDate(c.asOf)}.</p>` : `<p>${esc(status)}</p>`}
-      ${si.plan && !si.doc ? `<p>מוצגות במות ${siMonthName(si.plan.month)} מהחוברת: ${si.plan.items.length} מוצרים.</p>` : ''}
+      ${si.plan && !si.doc ? `<p>מוצגים מבצעי ${siMonthName(si.plan.month)} מהחוברת: ${si.plan.items.length} מבצעים.</p>` : ''}
       ${!si.plan && (c.unmatchedCodes||[]).length ? `<p>קודים שלא נמצאו: ${esc(c.unmatchedCodes.join(', '))}</p>` : ''}
       ${si.example ? `<p>מוצגת דוגמה על נתוני ${siMonthName(c.lastDataMonth)}. <button type="button" class="si-more" style="font-size:15px" onclick="siExample(false)">חזרה</button></p>`
         : c.lastDataMonth && (c.lastDataMonth !== siToday().slice(0,7)) ? `<p><button type="button" class="si-more" style="font-size:15px" onclick="siExample(true)">דוגמה להמלצות, על נתוני ${siMonthName(c.lastDataMonth)}</button></p>` : ''}

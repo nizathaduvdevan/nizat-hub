@@ -25,8 +25,8 @@ const DEPARTMENT_SCREENS = {
   purchasing: [
     {id:'promoSales', label:'מכר מבצעים', icon:icon('chart')},
     {id:'promoBoard', label:'חוברת מבצעים', icon:icon('clipboard')},
-    /* הבמות שלי (stand-insights.js) — גלוי לסניפים רק אחרי "פתיחה לסניפים". */
-    {id:'standInsights', label:'הבמות שלי', icon:icon('sign'),
+    /* המבצעים שלי (stand-insights.js) — גלוי לסניפים רק אחרי "פתיחה לסניפים". */
+    {id:'standInsights', label:'המבצעים שלי', icon:icon('sign'),
       isVisible: function(){ return typeof siIsVisibleToCurrentUser === 'function' && siIsVisibleToCurrentUser(); }},
     {id:'newOnShelf', label:'חדש על המדף', icon:icon('box')},
     /* פלנוגרמות (planograms.js) — גלוי לסניפים רק אחרי "פרסם לסניפים";
