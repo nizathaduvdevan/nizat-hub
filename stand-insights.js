@@ -173,7 +173,9 @@ function siEnsureLoaded(){
     si.month = cur ? (live && !si.example ? cur.month
                      : (si.example && siIsInternalViewer() && !session.branchInfo ? cur.lastDataMonth || null : null)) : null;
     const name = siBranchName(), email = siBranchEmail(), plans = si.example ? [] : siPlanMonths(cur);
-    const histMonth = plans.length && cur ? cur.lastDataMonth : null;
+    /* החודש הרגיל האחרון שלפני החודש הנוכחי. חודש SALE אין לו מסמך, ולכן מדלגים עליו */
+    const back = [];
+    if(plans.length && name) for(let i = 0, m = siToday().slice(0,7); i < 3; i++){ m = siPrevMonth(m); back.push(m); }
     const pickedEmail = email || siEmailOf(name);
     return Promise.all([
       si.month && name ? col.doc(si.month + '__' + siSafe(name)).get() : null,
@@ -181,7 +183,7 @@ function siEnsureLoaded(){
       !session.branchInfo && si.month ? db.collection('standChanges').where('month','==',si.month).get() : null,
       si.month ? col.doc(si.month + '__all').get() : null,
       Promise.all(plans.map(function(m){ return db.collection('promoBookletArchive').doc(m).get(); })),
-      histMonth && histMonth !== siToday().slice(0,7) && name ? col.doc(histMonth + '__' + siSafe(name)).get() : null,
+      Promise.all(back.map(function(m){ return col.doc(m + '__' + siSafe(name)).get(); })),
       Promise.all([siToday().slice(0,7), siPrevMonth(siToday().slice(0,7))].map(function(m){ return col.doc(m + '__worked').get(); }))
     ]);
   }).then(function(r){
@@ -189,7 +191,7 @@ function siEnsureLoaded(){
     si.doc = r[0] && r[0].exists ? r[0].data() : null;
     if(si.doc) si.doc.items.forEach(function(i){ i.title = siFixQuotes(i.title); });
     si.plan = r[4].map(function(d){ return d.exists ? siPlanFrom(d.id, d.data()) : null; }).find(Boolean) || null;
-    si.hist = r[5] && r[5].exists && r[5].data().state === 'ok' ? r[5].data() : null;
+    si.hist = r[5].map(function(d){ return d.exists ? d.data() : null; }).find(function(d){ return d && d.state === 'ok'; }) || null;
     si.worked = r[6].filter(function(d){ return d.exists; }).map(function(d){ return d.data(); });
     si.all = r[3] && r[3].exists ? r[3].data() : null;
     si.changes = [];
