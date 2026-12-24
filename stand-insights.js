@@ -129,24 +129,26 @@ function siEnsureLoaded(){
     if(stale()) return null;
     si.current = d.exists ? d.data() : null;
     const cur = si.current;
-    si.month = cur ? ((cur.state === 'ok' || cur.state === 'collecting') ? cur.month
+    /* רק נתונים של החודש הנוכחי הם "חיים". חודש שעבר מוצג רק כדוגמה */
+    const live = cur && cur.month === siToday().slice(0,7) && (cur.state === 'ok' || cur.state === 'collecting');
+    si.month = cur ? (live && !si.example ? cur.month
                      : (si.example && siIsInternalViewer() && !session.branchInfo ? cur.lastDataMonth || null : null)) : null;
-    const name = siBranchName(), email = siBranchEmail(), planMonth = si.example ? null : siPlanMonth(cur);
-    const histMonth = planMonth && cur ? cur.lastDataMonth : null;
+    const name = siBranchName(), email = siBranchEmail(), plans = si.example ? [] : siPlanMonths(cur);
+    const histMonth = plans.length && cur ? cur.lastDataMonth : null;
     const pickedEmail = email || siEmailOf(name);
     return Promise.all([
       si.month && name ? col.doc(si.month + '__' + siSafe(name)).get() : null,
       pickedEmail ? db.collection('standChanges').where('branchEmail','==',pickedEmail).get() : null,
       !session.branchInfo && si.month ? db.collection('standChanges').where('month','==',si.month).get() : null,
       si.month ? col.doc(si.month + '__all').get() : null,
-      planMonth ? db.collection('promoBookletArchive').doc(planMonth).get() : null,
-      histMonth && histMonth !== planMonth && name ? col.doc(histMonth + '__' + siSafe(name)).get() : null
+      Promise.all(plans.map(function(m){ return db.collection('promoBookletArchive').doc(m).get(); })),
+      histMonth && histMonth !== siToday().slice(0,7) && name ? col.doc(histMonth + '__' + siSafe(name)).get() : null
     ]);
   }).then(function(r){
     if(!r || stale()) return null;
     si.doc = r[0] && r[0].exists ? r[0].data() : null;
     if(si.doc) si.doc.items.forEach(function(i){ i.title = siFixQuotes(i.title); });
-    si.plan = r[4] && r[4].exists ? siPlanFrom(r[4].id, r[4].data()) : null;
+    si.plan = r[4].map(function(d){ return d.exists ? siPlanFrom(d.id, d.data()) : null; }).find(Boolean) || null;
     si.hist = r[5] && r[5].exists && r[5].data().state === 'ok' ? r[5].data() : null;
     si.all = r[3] && r[3].exists ? r[3].data() : null;
     si.changes = [];
@@ -575,11 +577,11 @@ const SI_LEAD = {gone:'כנראה לא על הבמה', never:'עוד לא נמכ
    בחודש SALE, מה-20 לחודש, מציגים את במות החודש הבא מתוך החוברת. בתחילת חודש, עד
    שיש 5 ימי מסחר, את במות החודש עצמו. לכל מוצר שדומה למוצר שכבר עמד על במה
    מוסיפים מה קרה איתו בסניף הזה, כדי להיערך מראש. */
-function siPlanMonth(cur){
-  const t = siToday(), m = t.slice(0,7);
-  if(cur && cur.month === m && cur.state === 'ok') return null;
-  if(cur && cur.month === m && cur.state !== 'collecting') return +t.slice(8) >= 20 ? siNextMonth(m) : null;
-  return m;
+function siPlanMonths(cur){
+  const t = siToday(), m = t.slice(0,7), next = +t.slice(8) >= 20 ? [siNextMonth(m)] : [];
+  if(cur && cur.month === m && cur.state === 'ok') return [];
+  if(cur && cur.month === m && cur.state === 'sale') return next;
+  return [m].concat(next);     /* הראשון שיש לו חוברת רגילה */
 }
 function siNextMonth(m){ const y = +m.slice(0,4), n = +m.slice(5,7); return n === 12 ? (y+1) + '-01' : y + '-' + String(n+1).padStart(2,'0'); }
 /* זהה ל-_short_title בסקריפט: בלי כוכביות ובלי המותג שבסוף */
@@ -842,8 +844,9 @@ function siOfficeHtml(){
         mismatch:`רק ${c.matched} מתוך ${c.stands} קודי במה נמצאו בקובץ המכר, לכן לא מוצגות המלצות.`,
         sale:'חודש SALE, אין המלצות.', 'no-booklet':'לא נמצאה חוברת לחודש הזה.'}[c.state] || c.state);
   return `<div class="si-office">
-    ${siIsInternalViewer() ? `<p>${esc(status)}</p>
-      ${(c.unmatchedCodes||[]).length ? `<p>קודים שלא נמצאו: ${esc(c.unmatchedCodes.join(', '))}</p>` : ''}
+    ${siIsInternalViewer() ? `${si.current && c.month !== siToday().slice(0,7) ? `<p>נתוני המכר האחרונים: ${siMonthName(c.month)}, נכון ל-${siDate(c.asOf)}.</p>` : `<p>${esc(status)}</p>`}
+      ${si.plan && !si.doc ? `<p>מוצגות במות ${siMonthName(si.plan.month)} מהחוברת: ${si.plan.items.length} מוצרים.</p>` : ''}
+      ${!si.plan && (c.unmatchedCodes||[]).length ? `<p>קודים שלא נמצאו: ${esc(c.unmatchedCodes.join(', '))}</p>` : ''}
       ${si.example ? `<p>מוצגת דוגמה על נתוני ${siMonthName(c.lastDataMonth)}. <button type="button" class="si-more" style="font-size:15px" onclick="siExample(false)">חזרה</button></p>`
         : c.lastDataMonth && (c.lastDataMonth !== siToday().slice(0,7)) ? `<p><button type="button" class="si-more" style="font-size:15px" onclick="siExample(true)">דוגמה להמלצות, על נתוני ${siMonthName(c.lastDataMonth)}</button></p>` : ''}
       ${si.monthChanges ? `<p>שינויים שסומנו: ${si.monthChanges.n}, ב-${si.monthChanges.branches} סניפים.</p>` : ''}
