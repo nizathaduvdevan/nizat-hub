@@ -25,6 +25,9 @@ const DEPARTMENT_SCREENS = {
   purchasing: [
     {id:'promoSales', label:'מכר מבצעים', icon:icon('chart')},
     {id:'promoBoard', label:'חוברת מבצעים', icon:icon('clipboard')},
+    /* הבמות שלי (stand-insights.js) — גלוי לסניפים רק אחרי "פתיחה לסניפים". */
+    {id:'standInsights', label:'הבמות שלי', icon:icon('sign'),
+      isVisible: function(){ return typeof siIsVisibleToCurrentUser === 'function' && siIsVisibleToCurrentUser(); }},
     {id:'newOnShelf', label:'חדש על המדף', icon:icon('box')},
     /* פלנוגרמות (planograms.js) — גלוי לסניפים רק אחרי "פרסם לסניפים";
        עד אז רק לצוות הרכש ול-super-admin. הבדיקה עצלה (בזמן רינדור),
@@ -365,6 +368,7 @@ function renderContent(){
   else if(ui.view==='stands') el.innerHTML = viewStands();
   else if(ui.view==='promoSales') el.innerHTML = viewPromoSales();
   else if(ui.view==='promoBoard') el.innerHTML = viewPurchasingPromoBoard();
+  else if(ui.view==='standInsights') el.innerHTML = viewStandInsights();
   else if(ui.view==='purchasingPromoUpload') el.innerHTML = viewPurchasingPromoUpload();
   else if(ui.view==='newOnShelf') el.innerHTML = viewNewOnShelf();
   else if(ui.view==='newOnShelfUpload') el.innerHTML = viewNewOnShelfUpload();
