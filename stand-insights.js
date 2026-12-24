@@ -311,6 +311,10 @@ function siInjectStyleOnce(){
     .si-shelf+.si-shelf{margin-top:12px;}
     .si-shead{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:0 6px;border:0;background:none;color:inherit;font:inherit;text-align:right;}
     button.si-shead{cursor:pointer;} .si-shead small{font-size:14px;color:var(--text-secondary);} .si-shead em{font-style:normal;font-weight:500;color:var(--si-warm);} .si-shead svg{margin-inline-start:auto;color:var(--muted);}
+    .si-top5{margin:4px 0 0;padding:0;list-style:none;counter-reset:t;}
+    .si-top5 .si-row::before{counter-increment:t;content:counter(t);flex-shrink:0;width:20px;font-size:22px;font-weight:300;color:var(--si-leaf);}
+    .si-top5 strong{flex-shrink:0;font-size:20px;font-weight:500;font-variant-numeric:tabular-nums;}
+    .si-row .si-line.si-warn{color:var(--si-warm);} .si-row .si-line.si-back{color:var(--si-leaf);}
     .si-insight{margin-top:22px;padding:20px 18px 16px;border-radius:14px;background:#e9efdf;}
     html[data-theme="dark"] .si-insight{background:#20281a;}
     .si-insight>p:first-child{font-size:19px;line-height:1.45;} .si-insight .si-todo{margin-top:10px;font-weight:500;}
@@ -715,6 +719,28 @@ function siHeadlineHtml(doc, past){
   return `<section class="si-insight"><p>${esc(h.text)}</p><p class="si-todo">${esc(h.todo)}.</p>${siVote(doc.asOf.slice(0,7), 'top:' + h.key, h.text)}</section>`;
 }
 
+/* ---------- הנמכרים אצלכם ----------
+   חמשת המבצעים שנמכרו הכי הרבה בסניף (בתוך החלוקה שנבחרה), ואם היו ימים שחסרו.
+   plan: כשמדובר בחודש שעבר, מסמנים מה חוזר, או מוצר דומה לו, בחוברת החדשה. */
+function siTopHtml(doc, plan){
+  if(!doc || !doc.items) return '';
+  const list = doc.items.filter(function(i){ return i.sold > 0 && (!si.sec || siSec(i) === si.sec); })
+    .sort(function(a,b){ return b.sold - a.sold; });
+  if(list.length < 3) return '';
+  const all = si.more.top, show = list.slice(0, all ? 10 : 5);
+  const rows = show.map(function(it){
+    const out = siGaps(it, doc).reduce(function(n, g){ return n + g.days; }, 0);
+    const back = plan ? siSimilarItem(it.title, plan.items) : null;
+    const rank = it.above === 0 ? 'הכי הרבה ברשת' : it.above <= 9 ? `מקום ${it.above + 1} ברשת` : '';
+    const line = [siSecName(siSec(it)), rank].filter(Boolean).join(', ');
+    const note = it.netOut ? 'חסר עכשיו בהרבה סניפים' : out ? `${out} ימי מסחר בלי מכר. לא לתת לו להיגמר` : '';
+    const inner = `${plan ? '' : siPic(it)}<span class="si-tname"><b>${esc(siTiny(it.title))}</b><span class="si-line">${esc(line)}</span>${note ? `<span class="si-line si-warn">${note}</span>` : ''}${back ? `<span class="si-line si-back">${siTiny(back.title) === siTiny(it.title) ? 'חוזר' : 'מוצר דומה'} ב${siMonthName(plan.month)}, ${esc(siSecName(siSec(back)))}</span>` : ''}</span><strong>${it.sold}</strong>`;
+    return `<li>${plan ? `<div class="si-row si-still">${inner}</div>` : `<button type="button" class="si-row" onclick="siOpenItem('${esc(it.code)}')">${inner}</button>`}</li>`;
+  }).join('');
+  return `<h2>הנמכרים אצלכם${plan ? ' ב' + siMonthName(doc.asOf.slice(0,7)) : ''}</h2><p class="si-sub" style="font-size:14px">כמה פעמים מומש המבצע${plan ? '' : ' מתחילת החודש'}.</p>
+    <ol class="si-top5">${rows}</ol>${!all && list.length > 5 ? `<button type="button" class="si-more" onclick="siShowMore('top')">עד מקום 10</button>` : ''}`;
+}
+
 /* ---------- "נכון / לא נכון" ----------
    תשובה אחת לכל תובנה בחודש. כך לומדים אילו תובנות באמת מדויקות. */
 function siVoteOf(month, key){ return si.changes.find(function(c){ return c.kind === 'vote' && c.month === month && c.code === key; }) || null; }
@@ -875,6 +901,7 @@ function siPlanHtml(){
     + showL.map(function(x){ return row(x.it, x.l.line, x.l.todo); }).join('')
     + (restL ? `<button type="button" class="si-more" onclick="siShowMore('les')">עוד ${restL}</button>` : '')
     + siDatedHtml(dated, row)
+    + (si.hist && si.hist.state === 'ok' ? siTopHtml(si.hist, plan) : '')
     + `<p class="si-sub" style="margin-top:26px">מה עובד אצלכם ומה כדאי לשנות יופיע כאן אחרי ${min} ימי מסחר${started && si.doc ? `. עד עכשיו עברו ${si.doc.tradingDays}` : ` של ${name}`}.</p>`;
 }
 
@@ -902,6 +929,7 @@ function siMainHtml(){
     + (act.length ? `<h2>לטפל עכשיו</h2><p class="si-sub" style="font-size:14px">כל נקודה היא יום מסחר. נקודה ריקה: לא נמכר.</p>${show.map(function(x){ return siCardHtml(x, stand); }).join('')}` : '<h2>אין מה לטפל כרגע</h2>')
     + (rest ? `<button type="button" class="si-more" onclick="siShowMore('act')">עוד ${rest}</button>` : '')
     + (wait.length ? `<h2>שיניתם, מחכים לתוצאה</h2>${wait.map(function(x){ return siRowHtml(x.it, siKindText(x.p.change, x.it.code) + ' ב-' + siDate(x.p.change.date) + '. ' + siWaitText(x.p.days), ''); }).join('')}` : '')
+    + siTopHtml(d, null)
     + (good.length ? `<h2>הולך טוב אצלכם</h2>${showGood.map(function(x){ return siRowHtml(x.it, x.w.why, x.w.todo); }).join('')}` : '')
     + (restGood ? `<button type="button" class="si-more" onclick="siShowMore('good')">עוד ${restGood}</button>` : '')
     + (si.sec ? '' : '<h2>כל המבצעים</h2>') + siMapHtml(all, stand);
