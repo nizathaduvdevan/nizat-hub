@@ -30,6 +30,13 @@
      • תמונות → גלריה בתחתית הסעיף, עם הכיתוב שמתחתן ב-Word.
      • שורת סיום קצרה ("זמינה לכל שאלה, חודש מוצלח!") → חתימה בסוף.
 
+   קובץ PDF (במקום Word):
+     • מוצג כמו שהוא, בלי פירוק לסעיפים. בזמן ההעלאה כל עמוד הופך לתמונה
+       (pdf.js, בדפדפן), כך שהוא נפתח בתוך המסך בכל טלפון; לחיצה מגדילה.
+     • נשמר באותה קולקציה עם kind:'pdf' ו-pages:[{url,w,h}].
+     • לא מחליף את הנחיות ה-Word של אותה תקופה, אלא מופיע לצידן. מחליף רק
+       PDF קודם עם אותה כותרת ואותה תקופה (mgReplacedBy).
+
    אחסון:
      • Firestore: קולקציה marketingGuidelines — מסמך אחד לכל קובץ שפורסם.
        (חוק אבטחה: ראו ההוראות שנמסרו עם הקובץ.)
@@ -49,6 +56,10 @@ const MG_MAMMOTH_URLS = [
   'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js',
   'https://unpkg.com/mammoth@1.8.0/mammoth.browser.min.js'
 ];
+
+const MG_PDFJS_BASE = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/legacy/build/';
+const MG_PDF_MAX_PAGES = 40;
+const MG_PDF_PAGE_WIDTH = 1700; /* רוחב התמונה של כל עמוד, בפיקסלים */
 
 /* מצב המסכים */
 let mgState = { list: null, loading: false, error: null, selectedId: null };
@@ -170,6 +181,18 @@ function mgInjectStyleOnce(){
     .mg-lightbox{position:fixed;inset:0;z-index:150;background:rgba(0,0,0,0.88);display:flex;align-items:center;justify-content:center;padding:16px;cursor:zoom-out;}
     .mg-lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;background:#fff;}
     .mg-lightbox button{position:absolute;top:14px;left:14px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,0.2);color:#fff;font-size:22px;cursor:pointer;}
+
+    /* הנחיות מקובץ PDF */
+    .mg-page{position:relative;display:block;width:100%;padding:0;margin:0 0 12px;border:1px solid var(--gridline);border-radius:12px;overflow:hidden;background:#fff;cursor:zoom-in;box-shadow:var(--shadow);}
+    .mg-page img{display:block;width:100%;height:auto;}
+    .mg-page-num{position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;font-weight:600;border-radius:99px;padding:3px 9px;}
+    .mg-pages{max-width:900px;margin:0 auto;}
+    .mg-zoom{position:fixed;inset:0;z-index:150;background:rgba(0,0,0,0.9);}
+    .mg-zoom-scroll{position:absolute;inset:0;overflow:auto;direction:ltr;overscroll-behavior:contain;}
+    .mg-zoom-scroll img{display:block;margin:0 auto;width:min(100%,1000px);height:auto;background:#fff;cursor:zoom-in;}
+    .mg-zoom-scroll img.big{width:max(230%,1700px);max-width:none;cursor:zoom-out;}
+    .mg-zoom button{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));left:14px;width:44px;height:44px;border-radius:50%;border:none;background:rgba(0,0,0,0.65);color:#fff;font-size:24px;cursor:pointer;}
+    button.mg-link{width:100%;font:inherit;font-size:14.5px;font-weight:600;text-align:start;cursor:pointer;}
 
     /* מסך העלאה */
     .mg-drop{border:2px dashed var(--gridline);border-radius:16px;padding:30px 16px;text-align:center;background:var(--surface-1);cursor:pointer;margin-bottom:14px;}
@@ -699,7 +722,44 @@ function mgRenderSection(s){
   </section>`;
 }
 
-/* opts: {preview:bool, isAdmin:bool, archiveHtml:string} */
+function mgPagesText(n){ return n === 1 ? 'עמוד אחד' : `${n} עמודים`; }
+
+/* עמודי ה-PDF, אחד מתחת לשני */
+function mgRenderPages(g){
+  const pages = g.pages || [];
+  return `<div class="mg-pages">${pages.map((pg, i) => `
+    <button type="button" class="mg-page" onclick="mgOpenPage('${mgEsc(mgImgSrc(pg.url, 2000))}')" aria-label="הגדלת עמוד ${i + 1} מתוך ${pages.length}">
+      <img src="${mgEsc(mgImgSrc(pg.url, 1400))}" width="${Number(pg.w) || 1}" height="${Number(pg.h) || 1}" alt="עמוד ${i + 1}" loading="lazy">
+      ${pages.length > 1 ? `<span class="mg-page-num" dir="ltr">${i + 1} / ${pages.length}</span>` : ''}
+    </button>`).join('')}</div>`;
+}
+
+/* עמוד במסך מלא: לחיצה מגדילה סביב הנקודה שנלחצה, וגוללים לכל כיוון */
+function mgOpenPage(url){
+  if(!url) return;
+  const box = document.createElement('div');
+  box.className = 'mg-zoom';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-label', 'עמוד מוגדל');
+  box.innerHTML = `<div class="mg-zoom-scroll"><img src="${mgEsc(url)}" alt=""></div><button type="button" aria-label="סגירה">×</button>`;
+  const sc = box.querySelector('.mg-zoom-scroll'), img = box.querySelector('img'), btn = box.querySelector('button');
+  function close(){ box.remove(); document.removeEventListener('keydown', onKey); }
+  function onKey(e){ if(e.key === 'Escape') close(); }
+  btn.addEventListener('click', close);
+  sc.addEventListener('click', e => { if(e.target === sc) close(); });
+  img.addEventListener('click', function(e){
+    const r = img.getBoundingClientRect();
+    const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    img.classList.toggle('big');
+    sc.scrollLeft = img.offsetLeft + img.offsetWidth * fx - sc.clientWidth / 2;
+    sc.scrollTop = img.offsetTop + img.offsetHeight * fy - sc.clientHeight / 2;
+  });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(box);
+  btn.focus();
+}
+
+/* opts: {preview:bool, isAdmin:bool, archiveHtml:string, alsoHtml:string} */
 function mgRenderGuideline(g, opts){
   opts = opts || {};
   if(opts.edit) return mgRenderEditGuideline(g, opts);
@@ -708,13 +768,14 @@ function mgRenderGuideline(g, opts){
     : status === 'ended' ? '<span class="mg-badge ended">התקופה הסתיימה</span>'
     : status === 'soon' ? `<span class="mg-badge soon">מתחיל ב-${mgEsc(mgFmtDate(g.periodStart))}</span>` : '';
   const periodBadge = g.periodText ? `<span class="mg-badge">📅 ${mgEsc(g.periodText)}</span>` : '';
-  const countBadge = (g.sections || []).length ? `<span class="mg-badge">${(g.sections || []).length} סעיפים</span>` : '';
+  const isPdf = g.kind === 'pdf';
+  const countBadge = isPdf ? `<span class="mg-badge">📄 ${mgPagesText((g.pages || []).length)}</span>` : (g.sections || []).length ? `<span class="mg-badge">${(g.sections || []).length} סעיפים</span>` : '';
   const updated = (!opts.preview && typeof lastUpdatedHtml === 'function') ? lastUpdatedHtml(g) : '';
   const adminActions = (opts.isAdmin && !opts.preview) ? `
     <button type="button" class="mg-btn primary" onclick="mgStartEdit('published','${mgEsc(g.id)}')">✏️ עריכה</button>
     <button type="button" class="mg-btn" onclick="goTo('${MG_UPLOAD_VIEW}')">⬆️ העלאת קובץ חדש</button>
     <button type="button" class="mg-btn danger" onclick="mgDelete('${mgEsc(g.id)}')">🗑 מחיקה</button>` : '';
-  const sourceBtn = g.sourceFileUrl ? `<a class="mg-btn" href="${mgEsc(g.sourceFileUrl)}" target="_blank" rel="noopener">📄 הקובץ המקורי</a>` : '';
+  const sourceBtn = g.sourceFileUrl ? `<a class="mg-btn" href="${mgEsc(g.sourceFileUrl)}" target="_blank" rel="noopener">📄 ${isPdf ? 'פתיחת קובץ ה-PDF' : 'הקובץ המקורי'}</a>` : '';
 
   return `
     ${opts.archiveHtml || ''}
@@ -725,6 +786,8 @@ function mgRenderGuideline(g, opts){
       ${updated}
       ${(sourceBtn || adminActions) ? `<div class="mg-hero-actions">${sourceBtn}${adminActions}</div>` : ''}
     </div>
+    ${opts.alsoHtml || ''}
+    ${isPdf ? mgRenderPages(g) : ''}
     ${(g.sections || []).length > 1 ? `<nav class="mg-toc" aria-label="תוכן עניינים">
       ${g.sections.map(s => `<button type="button" onclick="mgScrollTo(${Number(s.num) || 0}, this)"><span class="mg-toc-num">${mgEsc(s.num)}</span>${mgEsc(s.title)}</button>`).join('')}
     </nav>` : ''}
@@ -852,10 +915,11 @@ function mgLoad(force){
     });
 }
 
-/* ברירת מחדל: ההנחיות שבתוקף היום; אחרת הקרובות שיתחילו; אחרת האחרונות */
+/* ברירת מחדל: ההנחיות שבתוקף היום (Word לפני PDF); אחרת הקרובות שיתחילו; אחרת האחרונות */
 function mgDefaultId(list){
   const now = Date.now();
-  const live = list.find(g => { const s = mgToDate(g.periodStart), e = mgToDate(g.periodEnd); return s && e && s.getTime() <= now && now <= e.getTime(); });
+  const lives = list.filter(g => { const s = mgToDate(g.periodStart), e = mgToDate(g.periodEnd); return s && e && s.getTime() <= now && now <= e.getTime(); });
+  const live = lives.find(g => g.kind !== 'pdf') || lives[0];
   if(live) return live.id;
   return list[0] ? list[0].id : null;
 }
@@ -872,7 +936,7 @@ function mgRenderView(){
   if(!list.length){
     root.innerHTML = `<div class="card"><div class="mg-empty">
       עדיין לא פורסמו הנחיות שיווק.
-      ${isAdmin ? `<div style="margin-top:14px;"><button type="button" class="mg-btn primary" onclick="goTo('${MG_UPLOAD_VIEW}')">⬆️ העלאת קובץ Word</button></div>` : ''}
+      ${isAdmin ? `<div style="margin-top:14px;"><button type="button" class="mg-btn primary" onclick="goTo('${MG_UPLOAD_VIEW}')">⬆️ העלאת קובץ Word או PDF</button></div>` : ''}
     </div></div>`;
     return;
   }
@@ -881,17 +945,20 @@ function mgRenderView(){
   const archiveHtml = list.length > 1 ? `<div class="mg-archive" role="tablist" aria-label="חודשים קודמים">
     ${list.map(x => `<button type="button" role="tab" aria-selected="${x.id === g.id}" class="${x.id === g.id ? 'active' : ''}" onclick="mgSelect('${mgEsc(x.id)}')">${mgEsc(mgShortLabel(x))}</button>`).join('')}
   </div>` : '';
+  /* יש עוד הנחיות שבתוקף עכשיו (למשל PDF לצד ה-Word) — קישור בולט אליהן */
+  const alsoHtml = list.filter(x => x.id !== g.id && mgPeriodStatus(x) === 'live').map(x => `
+    <button type="button" class="mg-link" onclick="mgSelect('${mgEsc(x.id)}')"><span aria-hidden="true">${x.kind === 'pdf' ? '📄' : '📑'}</span><span>גם בתוקף עכשיו: ${mgEsc(x.title || 'הנחיות שיווק')}</span><span aria-hidden="true">←</span></button>`).join('');
   const editing = !!(mgEdit && mgEdit.target === 'published' && mgEdit.id === g.id && isAdmin);
   root.innerHTML = editing
     ? mgRenderGuideline(mgEdit.g, { isAdmin, edit: true })
-    : mgRenderGuideline(g, { isAdmin, archiveHtml });
+    : mgRenderGuideline(g, { isAdmin, archiveHtml, alsoHtml });
   if(editing) mgBindEditor(root);
   mgSyncStickyOffset();
 }
 
 function mgShortLabel(g){
   const t = String(g.title || '').replace(/^הנחיות\s*שיווק\s*/, '').trim();
-  return t || g.periodText || 'הנחיות';
+  return (g.kind === 'pdf' ? '📄 ' : '') + (t || g.periodText || 'הנחיות');
 }
 
 function mgSelect(id){
@@ -944,7 +1011,7 @@ function viewMarketingGuidelinesUpload(){
   return `
     <div class="page-head">
       <h1>העלאת הנחיות שיווק</h1>
-      <p>ניהול תוכן · שיווק · מעלים את קובץ ה-Word כמו שהוא</p>
+      <p>ניהול תוכן · שיווק · מעלים קובץ Word או PDF כמו שהוא</p>
     </div>
     <div id="mg-upload-root"></div>
   `;
@@ -956,10 +1023,10 @@ function mgRenderUploadUI(){
   if(mgEdit && mgEdit.target === 'preview') mgEditCollect();
   const p = mgUpload.parsed;
   root.innerHTML = `
-    <div class="mg-drop" id="mgDropZone" role="button" tabindex="0" aria-label="בחירת קובץ Word">
-      <div class="mg-drop-title">${mgUpload.file ? '📄 <bdi>' + mgEsc(mgUpload.file.name) + '</bdi>' :'גררו לכאן את קובץ ה-Word של ההנחיות'}</div>
-      <div class="mg-drop-hint">${mgUpload.file ? 'לחצו כדי להחליף קובץ' : 'או לחצו לבחירה · קובץ ‎.docx אחד'}</div>
-      <input type="file" id="mgFileInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none">
+    <div class="mg-drop" id="mgDropZone" role="button" tabindex="0" aria-label="בחירת קובץ Word או PDF">
+      <div class="mg-drop-title">${mgUpload.file ? '📄 <bdi>' + mgEsc(mgUpload.file.name) + '</bdi>' :'גררו לכאן את קובץ ההנחיות (Word או PDF)'}</div>
+      <div class="mg-drop-hint">${mgUpload.file ? 'לחצו כדי להחליף קובץ' : 'או לחצו לבחירה · Word (‎.docx) מתפרק לסעיפים · PDF מוצג כמו שהוא'}</div>
+      <input type="file" id="mgFileInput" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.pdf,application/pdf" style="display:none">
     </div>
     <div class="mg-status" id="mgStatus"></div>
     <div id="mgFormRoot"></div>
@@ -1002,8 +1069,9 @@ function mgResetUpload(){
 
 function mgHandleFile(file){
   if(mgUpload.busy) return;
+  if(/\.pdf$/i.test(file.name)){ mgHandlePdf(file); return; }
   if(!/\.docx$/i.test(file.name)){
-    toast(/\.doc$/i.test(file.name) ? 'זה קובץ Word ישן (.doc). שמרו אותו ב-Word בתור .docx ונסו שוב.' : 'צריך קובץ Word בפורמט .docx');
+    toast(/\.doc$/i.test(file.name) ? 'זה קובץ Word ישן (.doc). שמרו אותו ב-Word בתור .docx ונסו שוב.' : 'צריך קובץ Word (.docx) או PDF');
     return;
   }
   mgResetUpload();
@@ -1057,17 +1125,105 @@ function mgHandleFile(file){
     });
 }
 
+/* ---------- PDF: כל עמוד הופך לתמונה, בלי פירוק לסעיפים ---------- */
+let _mgPdfjsPromise = null;
+function mgLoadPdfjs(){
+  if(!_mgPdfjsPromise){
+    _mgPdfjsPromise = import(MG_PDFJS_BASE + 'pdf.min.mjs').then(function(lib){
+      lib.GlobalWorkerOptions.workerSrc = MG_PDFJS_BASE + 'pdf.worker.min.mjs';
+      return lib;
+    }).catch(function(){ _mgPdfjsPromise = null; throw new Error('טעינת רכיב קריאת ה-PDF נכשלה'); });
+  }
+  return _mgPdfjsPromise;
+}
+
+async function mgPdfPageToImage(doc, n){
+  const page = await doc.getPage(n);
+  const base = page.getViewport({ scale: 1 });
+  /* עמוד ארוך מאוד: מגבילים גם את הגובה, כדי לא לחרוג ממגבלות הדפדפן */
+  const vp = page.getViewport({ scale: Math.min(MG_PDF_PAGE_WIDTH / base.width, 4000 / base.height) });
+  const c = document.createElement('canvas');
+  c.width = Math.round(vp.width);
+  c.height = Math.round(vp.height);
+  await page.render({ canvasContext: c.getContext('2d'), viewport: vp, background: '#fff' }).promise;
+  const blob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.88));
+  const out = { blob, w: c.width, h: c.height };
+  c.width = c.height = 0;
+  page.cleanup();
+  if(!blob) throw new Error('המרת עמוד ' + n + ' נכשלה');
+  return out;
+}
+
+async function mgHandlePdf(file){
+  mgResetUpload();
+  mgUpload.file = file;
+  mgUpload.busy = true;
+  mgRenderUploadUI();
+  mgSetStatus('busy', 'קורא את הקובץ…');
+  let doc = null;
+  try {
+    const lib = await mgLoadPdfjs();
+    doc = await lib.getDocument({
+      data: new Uint8Array(await file.arrayBuffer()),
+      cMapUrl: MG_PDFJS_BASE.replace('legacy/build/', 'cmaps/'), cMapPacked: true,
+      standardFontDataUrl: MG_PDFJS_BASE.replace('legacy/build/', 'standard_fonts/')
+    }).promise;
+    if(doc.numPages > MG_PDF_MAX_PAGES) throw new Error(`בקובץ ${doc.numPages} עמודים, ואפשר להעלות עד ${MG_PDF_MAX_PAGES}.`);
+    const pages = [];
+    for(let n = 1; n <= doc.numPages; n++){
+      mgSetStatus('busy', `מכין עמוד ${n} מתוך ${doc.numPages}…`);
+      const r = await mgPdfPageToImage(doc, n);
+      const key = 'page' + n, previewUrl = URL.createObjectURL(r.blob);
+      mgUpload.images[key] = { blob: r.blob, contentType: r.blob.type, previewUrl };
+      pages.push({ key, url: previewUrl, w: r.w, h: r.h });
+    }
+    const title = file.name.replace(/\.pdf$/i, '').replace(/_/g, ' ').trim() || 'הנחיות שיווק';
+    const period = mgParsePeriod(title);
+    mgUpload.parsed = {
+      kind: 'pdf', title, pages, sections: [], intro: [], outro: '', warnings: [],
+      periodText: period ? period.text : '', periodStart: period ? period.start : null, periodEnd: period ? period.end : null
+    };
+    mgUpload.busy = false;
+    mgRenderParsed();
+    if(period) mgSetStatus('success', `✅ הקובץ מוכן: ${mgPagesText(pages.length)}. בדקו את הכותרת והתאריכים ולחצו "פרסם לסניפים".`);
+    else mgSetStatus('warn', `✅ הקובץ מוכן: ${mgPagesText(pages.length)}.<br>⚠️ לא נמצאו תאריכים בשם הקובץ. מלאו למטה ממתי ועד מתי הוא בתוקף.`);
+  } catch(err){
+    console.error('mgHandlePdf failed', err);
+    mgResetUpload();
+    mgRenderUploadUI();
+    mgSetStatus('error', '⚠️ לא הצלחתי לקרוא את הקובץ: ' +
+      (err && err.name === 'PasswordException' ? 'הוא מוגן בסיסמה. שמרו אותו בלי סיסמה ונסו שוב.' : mgEsc((err && err.message) || String(err))));
+  } finally {
+    if(doc) doc.destroy();
+  }
+}
+
+/* מה יוחלף בפרסום: Word מחליף Word של אותה תקופה; PDF מחליף רק PDF עם
+   אותה כותרת ואותה תקופה. Word ו-PDF אף פעם לא מוחקים אחד את השני. */
+function mgReplacedBy(p){
+  const pdf = p.kind === 'pdf';
+  return (mgState.list || []).filter(g => g.periodText && p.periodText && g.periodText === p.periodText &&
+    (g.kind === 'pdf') === pdf && (!pdf || String(g.title || '').trim() === String(p.title || '').trim()));
+}
+
+/* Cloudinary עלול לחסום פתיחה ישירה של PDF (הגדרת אבטחה בחשבון). בודקים
+   לפני השמירה, כדי לא להציג לסניפים כפתור שלא עובד. */
+function mgCheckSourceUrl(url){
+  if(!url) return Promise.resolve(null);
+  return fetch(url, { method: 'HEAD' }).then(r => r.ok ? url : null).catch(() => null);
+}
+
 function mgRenderParsed(){
   const p = mgUpload.parsed;
   const formRoot = document.getElementById('mgFormRoot');
   const prevRoot = document.getElementById('mgPreviewRoot');
   if(!p || !formRoot || !prevRoot) return;
-  const existing = (mgState.list || []).find(g => g.periodText && p.periodText && g.periodText === p.periodText);
+  const isPdf = p.kind === 'pdf';
   formRoot.innerHTML = `
     <div class="mg-form">
       <div class="field">
         <label for="mgTitle">כותרת</label>
-        <input id="mgTitle" type="text" value="${mgEsc(p.title)}" oninput="mgUpload.parsed.title=this.value;mgRenderPreviewOnly()">
+        <input id="mgTitle" type="text" value="${mgEsc(p.title)}" oninput="mgUpload.parsed.title=this.value;mgRenderReplaceNote();mgRenderPreviewOnly()">
       </div>
       <div class="mg-form-row">
         <div class="field">
@@ -1080,15 +1236,24 @@ function mgRenderParsed(){
         </div>
       </div>
       <label class="mg-check"><input type="checkbox" id="mgSendPush" checked> לשלוח התראת Push לסניפים על ההנחיות החדשות</label>
-      ${existing ? `<div class="mg-status show warn" style="margin:12px 0 0;">⚠️ כבר פורסמו הנחיות לתקופה ${mgEsc(existing.periodText)}. פרסום יחליף אותן.</div>` : ''}
+      <div id="mgReplaceNote"></div>
       <div class="mg-hero-actions" style="margin-top:14px;">
         <button type="button" class="mg-btn primary" id="mgPublishBtn" onclick="mgPublish()">✅ פרסם לסניפים</button>
-        <button type="button" class="mg-btn" onclick="mgStartEdit('preview')">✏️ עריכת טקסטים לפני פרסום</button>
+        ${isPdf ? '' : `<button type="button" class="mg-btn" onclick="mgStartEdit('preview')">✏️ עריכת טקסטים לפני פרסום</button>`}
         <button type="button" class="mg-btn" onclick="mgResetUpload();mgRenderUploadUI()">ביטול</button>
       </div>
     </div>
   `;
+  mgRenderReplaceNote();
   mgRenderPreviewOnly();
+}
+
+function mgRenderReplaceNote(){
+  const el = document.getElementById('mgReplaceNote');
+  const p = mgUpload.parsed;
+  if(!el || !p) return;
+  el.innerHTML = mgReplacedBy(p).length
+    ? `<div class="mg-status show warn" style="margin:12px 0 0;">⚠️ כבר פורסמו הנחיות לתקופה ${mgEsc(p.periodText)}${p.kind === 'pdf' ? ' עם אותה כותרת' : ''}. פרסום יחליף אותן.</div>` : '';
 }
 
 function mgRenderPreviewOnly(){
@@ -1111,6 +1276,8 @@ function mgUpdatePeriodFromInputs(){
   p.periodStart = s;
   p.periodEnd = e;
   if(s && e) p.periodText = mgPeriodTextFromDates(s, e);
+  else if(p.kind === 'pdf') p.periodText = '';
+  mgRenderReplaceNote();
   if(mgEdit && mgEdit.target === 'preview') mgEditCollect();
   mgRenderPreviewOnly();
 }
@@ -1154,7 +1321,9 @@ function mgPublish(){
   if(mgEdit && mgEdit.target === 'preview' && !mgEditApply()) return;
   const p = mgUpload.parsed;
   if(!p || mgUpload.busy) return;
-  if(!p.sections.length && !confirm('לא זוהו סעיפים בקובץ. לפרסם בכל זאת?')) return;
+  const isPdf = p.kind === 'pdf';
+  if(p.periodStart && p.periodEnd && p.periodEnd < p.periodStart){ toast('תאריך הסיום מוקדם מתאריך ההתחלה'); return; }
+  if(!isPdf && !p.sections.length && !confirm('לא זוהו סעיפים בקובץ. לפרסם בכל זאת?')) return;
   if(!p.periodStart || !p.periodEnd){
     if(!confirm('לא הוגדר טווח תאריכים. בלי תאריכים ההנחיות לא יסומנו "בתוקף". להמשיך?')) return;
   }
@@ -1165,9 +1334,11 @@ function mgPublish(){
 
   const allImages = [];
   p.sections.forEach(s => s.images.forEach(img => allImages.push(img)));
+  if(isPdf) p.pages.forEach(pg => allImages.push(pg));
+  const what = isPdf ? 'עמודים' : 'תמונות';
   let done = 0;
   const total = allImages.length;
-  mgSetStatus('busy', total ? `מעלה תמונות… 0 מתוך ${total}` : 'שומר…');
+  mgSetStatus('busy', total ? `מעלה ${what}… 0 מתוך ${total}` : 'שומר…');
 
   /* העלאה בקבוצות של 3 במקביל */
   const queue = allImages.slice();
@@ -1178,7 +1349,7 @@ function mgPublish(){
     return mgUploadImage(img.key, idx).then(function(url){
       img.finalUrl = url;
       done++;
-      mgSetStatus('busy', `מעלה תמונות… ${done} מתוך ${total}`);
+      mgSetStatus('busy', `מעלה ${what}… ${done} מתוך ${total}`);
       return worker();
     });
   }
@@ -1186,7 +1357,7 @@ function mgPublish(){
   for(let i = 0; i < Math.min(3, total); i++) workers.push(worker());
 
   /* הקובץ המקורי — להורדה מתוך המסך. אם נכשל, ממשיכים בלעדיו. */
-  const sourceUpload = uploadFileToCloudinary(mgUpload.file).then(r => r.secure_url).catch(function(err){
+  const sourceUpload = uploadFileToCloudinary(mgUpload.file).then(r => isPdf ? mgCheckSourceUrl(r.secure_url) : r.secure_url).catch(function(err){
     console.warn('העלאת הקובץ המקורי נכשלה — ממשיכים בלעדיו', err);
     return null;
   });
@@ -1214,7 +1385,12 @@ function mgPublish(){
         createdAt: now,
         updatedAt: now
       };
-      const replaced = (mgState.list || []).filter(g => g.periodText && data.periodText && g.periodText === data.periodText).map(g => g.id);
+      if(isPdf){
+        data.kind = 'pdf';
+        data.pages = p.pages.map(pg => ({ url: pg.finalUrl, w: pg.w, h: pg.h }));
+        data.pageCount = data.pages.length;
+      }
+      const replaced = mgReplacedBy(data).map(g => g.id);
       return db.collection(MG_COLLECTION).add(data).then(function(ref){
         return Promise.all(replaced.map(id => db.collection(MG_COLLECTION).doc(id).delete().catch(() => {}))).then(() => ({ ref, data }));
       });
@@ -1226,7 +1402,7 @@ function mgPublish(){
           department: 'marketing',
           view: MG_VIEW,
           title: 'הנחיות שיווק חדשות: ' + title,
-          body: `${res.data.sectionCount} סעיפים${res.data.periodText ? ' · ' + res.data.periodText : ''}`,
+          body: `${isPdf ? mgPagesText(res.data.pageCount) : res.data.sectionCount + ' סעיפים'}${res.data.periodText ? ' · ' + res.data.periodText : ''}`,
           icon: '📑'
         });
       }
@@ -1243,7 +1419,7 @@ function mgPublish(){
       mgResetUpload();
       mgState.list = null;
       mgState.selectedId = res.ref.id;
-      toast('ההנחיות פורסמו לסניפים!');
+      toast(isPdf && !res.data.sourceFileUrl ? 'ההנחיות פורסמו. כפתור פתיחת קובץ ה-PDF לא זמין, העמודים מוצגים במסך.' : 'ההנחיות פורסמו לסניפים!');
       goToDeptScreen('marketing', MG_VIEW);
     })
     .catch(function(err){
@@ -1275,7 +1451,7 @@ function mgRenderPublishedList(){
     <div class="card" style="padding:4px 14px;">
       ${mgState.list.map(g => `
         <div class="mg-published-row">
-          <div class="t">${mgEsc(g.title)}<div class="m">${mgEsc(g.periodText || '')}${g.sectionCount ? ' · ' + g.sectionCount + ' סעיפים' : ''}</div></div>
+          <div class="t">${mgEsc(g.title)}<div class="m">${mgEsc(g.periodText || '')}${g.kind === 'pdf' ? ' · PDF · ' + mgPagesText((g.pages || []).length) : g.sectionCount ? ' · ' + g.sectionCount + ' סעיפים' : ''}</div></div>
           <button type="button" class="mg-btn" onclick="mgState.selectedId='${mgEsc(g.id)}';goToDeptScreen('marketing','${MG_VIEW}')">צפייה</button>
         </div>`).join('')}
     </div>
@@ -1444,12 +1620,12 @@ function mgRenderEditGuideline(g, opts){
       ${(g.intro || []).map((p, i) => `<div class="mg-edit-block mg-edit-plain">${mgDelBtn(`mgEditDeleteIntro(${i})`, 'מחיקת הפסקה')}${mgEd(`data-ed="intro" data-i="${i}"`, p, 'פסקת פתיחה')}</div>`).join('')}
       <button type="button" class="mg-ed-add" onclick="mgEditAddIntro()">＋ פסקת פתיחה</button>
     </div>
-    ${(g.sections || []).map(mgRenderEditSection).join('')}
+    ${g.kind === 'pdf' ? mgRenderPages(g) : `${(g.sections || []).map(mgRenderEditSection).join('')}
     <button type="button" class="mg-ed-add mg-ed-add-sec" onclick="mgEditAddSection()">＋ הוספת סעיף</button>
     <div class="mg-hero mg-edit-hero" style="margin-top:14px;">
       <div class="mg-ef-hint" style="margin:0 0 4px;">שורת סיום (חתימה)</div>
       ${mgEd('data-ed="outro"', mgEsc(g.outro), 'למשל: זמינה לכל שאלה, חודש מוצלח!', true)}
-    </div>
+    </div>`}
   `;
 }
 
