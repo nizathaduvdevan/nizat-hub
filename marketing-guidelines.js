@@ -775,7 +775,7 @@ function mgRenderGuideline(g, opts){
     <button type="button" class="mg-btn primary" onclick="mgStartEdit('published','${mgEsc(g.id)}')">✏️ עריכה</button>
     <button type="button" class="mg-btn" onclick="goTo('${MG_UPLOAD_VIEW}')">⬆️ העלאת קובץ חדש</button>
     <button type="button" class="mg-btn danger" onclick="mgDelete('${mgEsc(g.id)}')">🗑 מחיקה</button>` : '';
-  const sourceBtn = g.sourceFileUrl ? `<a class="mg-btn" href="${mgEsc(g.sourceFileUrl)}" target="_blank" rel="noopener">📄 ${isPdf ? 'פתיחת קובץ ה-PDF' : 'הקובץ המקורי'}</a>` : '';
+  const sourceBtn = g.sourceFileUrl ? `<a class="mg-btn" href="${mgEsc(g.sourceFileUrl)}" target="_blank" rel="noopener">${isPdf ? '🖨 להדפסה או הורדה של הקובץ' : '📄 הקובץ המקורי'}</a>` : '';
 
   return `
     ${opts.archiveHtml || ''}
@@ -784,10 +784,10 @@ function mgRenderGuideline(g, opts){
       <div class="mg-hero-badges">${statusBadge}${periodBadge}${countBadge}</div>
       ${(g.intro || []).length ? `<div class="mg-intro">${g.intro.map(p => `<p>${p}</p>`).join('')}</div>` : ''}
       ${updated}
-      ${(sourceBtn || adminActions) ? `<div class="mg-hero-actions">${sourceBtn}${adminActions}</div>` : ''}
+      ${((sourceBtn && !isPdf) || adminActions) ? `<div class="mg-hero-actions">${isPdf ? '' : sourceBtn}${adminActions}</div>` : ''}
     </div>
     ${opts.alsoHtml || ''}
-    ${isPdf ? mgRenderPages(g) : ''}
+    ${isPdf ? mgRenderPages(g) + (sourceBtn ? `<div class="mg-hero-actions" style="justify-content:center;margin:4px 0 16px;">${sourceBtn}</div>` : '') : ''}
     ${(g.sections || []).length > 1 ? `<nav class="mg-toc" aria-label="תוכן עניינים">
       ${g.sections.map(s => `<button type="button" onclick="mgScrollTo(${Number(s.num) || 0}, this)"><span class="mg-toc-num">${mgEsc(s.num)}</span>${mgEsc(s.title)}</button>`).join('')}
     </nav>` : ''}
@@ -1419,7 +1419,7 @@ function mgPublish(){
       mgResetUpload();
       mgState.list = null;
       mgState.selectedId = res.ref.id;
-      toast(isPdf && !res.data.sourceFileUrl ? 'ההנחיות פורסמו. כפתור פתיחת קובץ ה-PDF לא זמין, העמודים מוצגים במסך.' : 'ההנחיות פורסמו לסניפים!');
+      toast(isPdf && !res.data.sourceFileUrl ? 'ההנחיות פורסמו. כפתור ההדפסה וההורדה לא זמין, העמודים מוצגים במסך.' : 'ההנחיות פורסמו לסניפים!');
       goToDeptScreen('marketing', MG_VIEW);
     })
     .catch(function(err){
